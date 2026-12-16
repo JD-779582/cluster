@@ -346,7 +346,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
 
     activation_rows = []
     renewal_rows = []
-    for license_id, prefix, days, kind, state, node_id, address, expires, traffic_rx, traffic_tx, instance_id, container_name, instance_state, full_code in licenses:
+    for license_id, prefix, days, kind, state, node_id, address, expires, _traffic_rx, _traffic_tx, instance_id, container_name, instance_state, full_code in licenses:
         action = ""
         if kind == "activation" and state in ("used", "expired") and node_id:
             action = f"""<form method='post' action='/admin'>{csrf}
@@ -371,13 +371,16 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
               <button class="secondary">恢复</button>
             </form>"""
             if state == "used" and instance_state == "active" and options:
-                action += f"""<form method='post' action='/admin'>{csrf}
+                action += f"""<details class="license-migration">
+              <summary class="secondary">迁移</summary>
+              <form class="license-migration-form" method='post' action='/admin'>{csrf}
               <input type="hidden" name="action" value="migrate_instance">
               <input type="hidden" name="license_id" value="{escape(license_id)}">
               <input type="hidden" name="source_node_id" value="{escape(node_id)}">
               <select name="target_node_id" aria-label="目标节点">{options}</select>
-              <button class="secondary" data-confirm="迁移完成后客户需要使用新的域名和端口。提交迁移？">更换节点</button>
-            </form>"""
+              <button class="secondary" data-confirm="迁移完成后客户需要使用新的域名和端口。提交迁移？">确认迁移</button>
+            </form>
+            </details>"""
         display_state = "paused" if kind == "activation" and state == "used" and instance_state == "paused" else state
         tone = {"new": "neutral", "used": "good", "creating": "warn", "paused": "warn"}.get(display_state, "bad")
         code_id = f"card-code-{license_id}"
@@ -397,7 +400,6 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         if kind == "activation":
             traffic = (
                 f'<span data-instance-traffic="{escape(instance_id, quote=True)}">等待采样</span>'
-                f'<small>累计 ↑ {traffic_tx} B · ↓ {traffic_rx} B</small>'
                 if instance_id and state == "used" and instance_state == "active" else "—"
             )
             instance_label = escape(node_id or "—")
@@ -410,9 +412,9 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
               <th scope="row" data-label="卡密">{code_cell}</th>
               <td data-label="期限">{days} 天</td>
               <td data-label="状态">{state_cell}</td>
-              <td data-label="雷达实例">{instance_label}</td>
-              <td class="mono" data-label="连接地址">{escape(address or "—")}</td>
-              <td data-label="到期时间（UTC+8）">{escape(display_time(expires))}</td>
+              <td data-label="雷达实例" title="{escape(node_id or '')} {escape(container_name or '')}">{instance_label}</td>
+              <td class="mono" data-label="连接地址" title="{escape(address or '')}">{escape(address or "—")}</td>
+              <td data-label="到期时间（UTC+8）" title="{escape(display_time(expires))}">{escape(display_time(expires))}</td>
               <td class="mono" data-label="流量">{traffic}</td>
               <td data-label="操作">{action}</td>
             </tr>""")
@@ -761,7 +763,7 @@ if (trafficRows.length) {
         const sample = traffic[cell.dataset.instanceTraffic];
         const rate = value => value == null ? '—' : size(value, '/s');
         cell.textContent = sample ? '↑ ' + rate(sample.up) + ' · ↓ ' + rate(sample.down) : '暂无近期采样';
-        if (sample) cell.nextElementSibling.textContent = '累计 ↑ ' + size(sample.tx) + ' · ↓ ' + size(sample.rx);
+        cell.title = cell.textContent;
       }
     } catch {
       for (const cell of trafficRows) cell.textContent = '流量暂不可用';

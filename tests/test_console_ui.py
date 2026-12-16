@@ -154,9 +154,10 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn('aria-label="复制完整卡密"', page)
         self.assertNotIn("REN30CC-DDDD-EEEE-FFFF", page)
         self.assertNotIn('data-label="操作">—', page)
-        self.assertIn('.license-table td[data-label="操作"] { white-space: nowrap; }', page)
-        self.assertIn("flex-wrap: nowrap; align-items: center; gap: 6px", page)
-        self.assertIn('.license-table td[data-label="流量"] small { display: inline;', page)
+        self.assertIn('.license-table td[data-label="操作"] { overflow: visible; white-space: nowrap;', page)
+        self.assertIn("flex-wrap: nowrap; align-items: center; gap: 3px", page)
+        self.assertIn("#activation-license-table { table-layout: fixed; }", page)
+        self.assertNotIn("累计 ↑", page)
 
     def test_renewal_cards_have_an_independent_list(self):
         page = admin_page(
@@ -179,6 +180,33 @@ class CustomerPageTests(unittest.TestCase):
         self.assertNotIn("CRE30", page)
         self.assertEqual(page.count('name="license_ids"'), 1)
         self.assertNotIn('data-label="操作">—', page)
+
+    def test_migration_picker_stays_collapsed_in_the_actions_cell(self):
+        page = admin_page(
+            nodes=[{
+                "id": "node-b", "name": "Node B", "active_instances": 0, "capacity": 20,
+                "cpu_usage": 0, "memory_usage": 0, "disk_usage": 0,
+                "state": "online", "enabled": 1, "last_seen": "2026-12-17T00:00:00+00:00",
+                "api_ok": True, "api_checked_at": "2026-12-17T00:00:00+00:00",
+                "public_ip": "node-b.example.test", "public_host": "node-b.example.test",
+                "api_url": "http://10.0.0.3:8081", "bandwidth_mbps": 100,
+                "port_min": 9000, "port_max": 25000, "client_cidrs": [],
+            }],
+            node_counts={},
+            licenses=[
+                ("active-license", "CRE30AA", 30, "activation", "used", "node-a", "radar.example.test:24000", "2027-01-01T00:00:00+00:00", 0, 0, "instance-active", "nexoradar-24000", "active", "CRE30AA-1111-2222-3333"),
+            ],
+            license_counts={"used": 1},
+            is_healthy=lambda node: True,
+            csrf_token="csrf-value",
+            message="",
+            error=False,
+            view="licenses",
+        )
+
+        self.assertIn('<details class="license-migration">', page)
+        self.assertIn('name="target_node_id"', page)
+        self.assertIn(".license-migration-form { position: absolute;", page)
 
     def test_legacy_card_records_explain_missing_original_code(self):
         page = admin_page(
