@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 os.environ.setdefault("LICENSE_HASH_KEY", "unit-test-license-hash-key-at-least-thirty-two")
-from card_codes import digest as card_digest
+from card_codes import digest as card_digest, generate as generate_card_code
 
 
 CLUSTER_DIR = Path(__file__).resolve().parents[1]
@@ -146,10 +146,10 @@ class FakeDatabase:
         if query.startswith("update nodes set api_ok"):
             self.api_ok, self.api_checked_at, self.active_instances = params[:3]
             return FakeResult()
-        if query.startswith("select id,license_id,node_id from instances"):
+        if query.startswith("select id,license_id,node_id,status from instances"):
             return FakeResult(rows=self.expired_rows)
-        if query.startswith("select node_id from instances where id="):
-            return FakeResult(next(((row[2],) for row in self.expired_rows if row[0] == params[0]), None))
+        if query.startswith("select node_id,status from instances where id="):
+            return FakeResult(next(((row[2], row[3]) for row in self.expired_rows if row[0] == params[0]), None))
         if query.startswith("update nodes set public_host"):
             self.host_update = params
             return FakeResult()
@@ -159,7 +159,7 @@ class FakeDatabase:
         if query.startswith("update instances set public_host=") and "where node_id" in query:
             self.state_updates.append((query, params))
             return FakeResult()
-        if query.startswith("update instances set status='expired'") or query.startswith("update licenses set status='expired'"):
+        if query.startswith("update instances set status='expired'") or query.startswith("update instances set status=%s") or query.startswith("update licenses set status='expired'"):
             self.state_updates.append((query, params))
             return FakeResult()
         if query.startswith("select id,days,status from licenses where code_hash="):
@@ -191,7 +191,7 @@ class FakeDatabase:
             code = params[0]
             self.licenses[code] = (self.licenses[code][0], "used")
             return FakeResult(rowcount=1)
-        if query.startswith("select address,expires_at from instances"):
+        if query.startswith("select address,expires_at"):
             return FakeResult(self.active_instances.get(params[0]))
         if query.startswith("update licenses set status='revoked'"):
             code = params[0]
@@ -378,11 +378,14 @@ class ControllerApiTests(unittest.TestCase):
 
     def test_node_api_url_requires_tls_or_private_http_target(self):
         app = self.controller
-        self.assertTrue(app.valid_node_api_url("https://node.example.test:8443"))
+        self.assertTrue(app.valid_node_api_url("https://node.example.test"))
         self.assertTrue(app.valid_node_api_url("http://10.8.0.2:8081"))
         self.assertTrue(app.valid_node_api_url("http://[fd00::2]:8081"))
         self.assertFalse(app.valid_node_api_url("http://203.0.113.8:8081"))
         self.assertFalse(app.valid_node_api_url("http://public.example.test:8081"))
+        self.assertFalse(app.valid_node_api_url("https://203.0.113.8:8081"))
+        self.assertFalse(app.valid_node_api_url("https://node.example.test:8443"))
+        self.assertFalse(app.valid_node_api_url("https://node.example.test/api"))
 
     def test_node_request_rejects_legacy_public_http_url_before_sending_token(self):
         app = self.controller
@@ -458,7 +461,7 @@ class ControllerApiTests(unittest.TestCase):
         app.db = FakeDatabase()
         code = "used-license"
         app.db.licenses[code] = (30, "used")
-        app.db.active_instances[code] = ("radar.example.test:21455", "2030-01-01T00:00:00+00:00")
+        app.db.active_instances[code] = ("radar.example.test:21455", "2030-01-01T00:00:00+00:00", "active")
         raw = f"codes={code}".encode()
         request = app.Handler.__new__(app.Handler)
         request.path = "/redeem"
@@ -690,23 +693,33 @@ class ControllerApiTests(unittest.TestCase):
         self.assertEqual(app.db.licenses["concurrent-license"][1], "used")
         self.assertEqual(app.db.instances["concurrent-license"]["status"], "active")
 
-    def test_admin_can_revoke_only_unused_license(self):
+    def test_admin_can_delete_unused_license_and_used_license_requires_instance_removal(self):
         app = self.controller
         app.db = FakeDatabase()
-        app.db.licenses["unused-card"] = (30, "new")
-        request = self.make_admin_form({"action": "revoke_license", "license_id": "unused-card", "csrf_token": "csrf-token"})
+        request = self.make_admin_form({"action": "delete_license", "license_id": "unused-card", "csrf_token": "csrf-token"})
         app.sessions["admin-session"] = "csrf-token"
         request.token_from_cookie = lambda: "admin-session"
-        app.Handler.do_POST(request)
-        self.assertEqual(app.db.licenses["unused-card"], (30, "revoked"))
-        self.assertIn("已撤销", request.redirected)
+        with unittest.mock.patch.object(app, "delete_license", return_value=False) as delete_card:
+            app.Handler.do_POST(request)
+        delete_card.assert_called_once_with("unused-card")
+        self.assertIn("卡密已删除", request.redirected)
 
-        used = self.make_admin_form({"action": "revoke_license", "license_id": "used-card", "csrf_token": "csrf-token"})
-        app.db.licenses["used-card"] = (30, "used")
+        used = self.make_admin_form({"action": "delete_license", "license_id": "used-card", "csrf_token": "csrf-token"})
         used.token_from_cookie = lambda: "admin-session"
-        app.Handler.do_POST(used)
+        with unittest.mock.patch.object(app, "delete_license", side_effect=ValueError("节点删除失败")):
+            app.Handler.do_POST(used)
         self.assertEqual(used.response[0], 409)
-        self.assertEqual(app.db.licenses["used-card"], (30, "used"))
+
+    def test_typed_license_codes_match_duration_prefix_and_alphanumeric_groups(self):
+        for kind, days, expected_prefix in (
+            ("activation", 30, r"CRE30[A-Z0-9]{2}"),
+            ("activation", 365, r"CRE365[A-Z0-9]"),
+            ("renewal", 30, r"REN30[A-Z0-9]{2}"),
+            ("renewal", 360, r"REN360[A-Z0-9]"),
+        ):
+            with self.subTest(kind=kind, days=days):
+                code = generate_card_code(kind, days)
+                self.assertRegex(code, rf"^{expected_prefix}(?:-[A-Z0-9]{{4}}){{3}}$")
 
     def test_admin_can_update_node_bandwidth_capacity(self):
         app = self.controller
@@ -925,17 +938,27 @@ class ControllerApiTests(unittest.TestCase):
     def test_expired_instance_is_marked_after_node_stop_succeeds(self):
         app = self.controller
         app.db = FakeDatabase()
-        app.db.expired_rows = [("instance-1", "license-1", "node-1")]
+        app.db.expired_rows = [("instance-1", "license-1", "node-1", "active")]
         node = {"id": "node-1"}
         with unittest.mock.patch.object(app, "node_rows", return_value=[node]), unittest.mock.patch.object(app, "node_request", return_value=(200, {})) as request:
             app.expire_due_instances()
         request.assert_called_once_with(node, "POST", "/v1/instances/instance-1/stop")
         self.assertEqual(len(app.db.state_updates), 2)
 
+    def test_paused_instance_expires_without_a_second_docker_stop(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.db.expired_rows = [("instance-paused", "license-paused", "node-1", "paused")]
+        node = {"id": "node-1"}
+        with unittest.mock.patch.object(app, "node_rows", return_value=[node]), unittest.mock.patch.object(app, "node_request") as request:
+            app.expire_due_instances()
+        request.assert_not_called()
+        self.assertEqual(len(app.db.state_updates), 2)
+
     def test_expired_instance_remains_active_when_node_is_unreachable(self):
         app = self.controller
         app.db = FakeDatabase()
-        app.db.expired_rows = [("instance-2", "license-2", "node-1")]
+        app.db.expired_rows = [("instance-2", "license-2", "node-1", "active")]
         with unittest.mock.patch.object(app, "node_rows", return_value=[{"id": "node-1"}]), unittest.mock.patch.object(app, "node_request", side_effect=OSError("offline")):
             with self.assertLogs(level="ERROR"):
                 app.expire_due_instances()
@@ -944,7 +967,7 @@ class ControllerApiTests(unittest.TestCase):
     def test_disabled_node_is_still_contacted_to_expire_existing_instance(self):
         app = self.controller
         app.db = FakeDatabase()
-        app.db.expired_rows = [("instance-3", "license-3", "node-1")]
+        app.db.expired_rows = [("instance-3", "license-3", "node-1", "active")]
         disabled_node = {"id": "node-1", "enabled": 0}
         with unittest.mock.patch.object(app, "node_rows", return_value=[disabled_node]), unittest.mock.patch.object(app, "node_request", return_value=(200, {})) as request:
             app.expire_due_instances()

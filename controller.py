@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 import psycopg
-from card_codes import digest as card_digest, prefix as card_prefix
+from card_codes import digest as card_digest, generate as generate_card_code, prefix as card_prefix
 from argon2 import PasswordHasher, extract_parameters
 from argon2.exceptions import InvalidHashError, VerificationError
 from argon2.low_level import Type
@@ -112,6 +112,7 @@ create table if not exists instances (
 )
 """)
     cursor.execute("create index if not exists instances_active_expiry_idx on instances(expires_at) where status='active'")
+    cursor.execute("create index if not exists instances_paused_expiry_idx on instances(expires_at) where status='paused'")
     cursor.execute("create index if not exists instances_node_status_idx on instances(node_id,status)")
     cursor.execute("alter table instances add column if not exists public_host text not null default ''")
     cursor.execute("alter table instances add column if not exists container_name text")
@@ -257,10 +258,24 @@ def valid_node_api_url(value):
         port = parsed.port
     except ValueError:
         return False
-    if not parsed.hostname or parsed.username is not None or port == 0 or parsed.scheme not in ("http", "https"):
+    if (not parsed.hostname or parsed.username is not None or parsed.password is not None
+            or port == 0 or parsed.scheme not in ("http", "https")
+            or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
         return False
     if parsed.scheme == "https":
-        return True
+        if port not in (None, 443):
+            return False
+        host = parsed.hostname.lower().rstrip(".")
+        try:
+            ipaddress.ip_address(host)
+            return False
+        except ValueError:
+            pass
+        labels = host.split(".")
+        return len(labels) >= 2 and all(
+            re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+            for label in labels
+        )
     host = parsed.hostname.lower().rstrip(".")
     if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
         return True
@@ -418,7 +433,7 @@ def locked_node_capacity(connection, node_id):
     if resources and max(resources) >= 95:
         return False
     occupied = connection.execute(
-        """select count(*) from instances where node_id=%s and status in ('creating','active','stopping','renewing')""",
+        """select count(*) from instances where node_id=%s and status in ('creating','active','paused','stopping','renewing')""",
         (node_id,),
     ).fetchone()[0]
     incoming = connection.execute(
@@ -476,7 +491,7 @@ def schedulable_node_candidates():
     if not candidates:
         return [], {}, False
     with db_lock:
-        counts = dict(db.execute("select node_id,count(*) from instances where status in ('creating','active','stopping','renewing') group by node_id").fetchall())
+        counts = dict(db.execute("select node_id,count(*) from instances where status in ('creating','active','paused','stopping','renewing') group by node_id").fetchall())
         incoming = dict(db.execute("""select node_id,count(*) from jobs where job_type='migrate' and phase='prepare'
             and status in ('pending','running','needs_attention') group by node_id""").fetchall())
     for node in candidates:
@@ -561,23 +576,24 @@ def instance_has_migration(instance_id, preparing_only=False):
 def expire_due_instances():
     current = now_utc().isoformat(timespec="seconds")
     with db_lock:
-        expired = db.execute("select id,license_id,node_id from instances where status='active' and expires_at<=%s", (current,)).fetchall()
-    for instance_id, license_id, initial_node_id in expired:
+        expired = db.execute("select id,license_id,node_id,status from instances where status in ('active','paused') and expires_at<=%s", (current,)).fetchall()
+    for instance_id, license_id, initial_node_id, initial_status in expired:
         try:
             nodes = {node["id"]:node for node in node_rows()}
             with db_lock, db.transaction():
                 due = db.execute(
-                    "select node_id from instances where id=%s and status='active' and expires_at<=%s for update",
+                    "select node_id,status from instances where id=%s and status in ('active','paused') and expires_at<=%s for update",
                     (instance_id, current),
                 ).fetchone()
-                if not due or due[0] != initial_node_id or due[0] not in nodes or instance_has_migration(instance_id, preparing_only=True):
+                if not due or due[0] != initial_node_id or due[0] not in nodes or due[1] != initial_status or instance_has_migration(instance_id, preparing_only=True):
                     continue
-                try:
-                    node_request(nodes[due[0]], "POST", f"/v1/instances/{instance_id}/stop")
-                except NodeRequestError as error:
-                    if error.status != 404 or error.error_code != "instance_not_found":
-                        raise
-                db.execute("update instances set status='expired' where id=%s and status='active'", (instance_id,))
+                if due[1] == "active":
+                    try:
+                        node_request(nodes[due[0]], "POST", f"/v1/instances/{instance_id}/stop")
+                    except NodeRequestError as error:
+                        if error.status != 404 or error.error_code != "instance_not_found":
+                            raise
+                db.execute("update instances set status='expired' where id=%s and status=%s", (instance_id, due[1]))
                 db.execute("update licenses set status='expired' where id=%s and status='used'", (license_id,))
         except (RuntimeError, OSError, urllib.error.URLError):
             logging.exception("Could not expire cluster instance %s", instance_id)
@@ -605,7 +621,7 @@ def extend_instance_by_id(activation_id, days, renewal_id=None):
         target = db.execute(
             """select i.id,i.address,i.expires_at,i.status,i.node_id from licenses l
             join instances i on i.license_id=l.id where l.id=%s and l.kind='activation'
-            and l.status in ('used','expired') and i.status in ('active','expired')
+            and l.status in ('used','expired') and i.status in ('active','paused','expired')
             for update of i""",
             (activation_id,),
         ).fetchone()
@@ -631,42 +647,97 @@ def extend_instance_by_id(activation_id, days, renewal_id=None):
             except (OSError, RuntimeError) as error:
                 raise ValueError("无法确认雷达容器已恢复，续期期限未修改") from error
         expiry = (max(previous_expiry, now) + timedelta(days=days)).astimezone(timezone.utc).isoformat(timespec="seconds")
-        db.execute("update instances set expires_at=%s,status='active' where id=%s", (expiry, instance_id))
+        next_status = "paused" if status == "paused" and previous_expiry > now else "active"
+        db.execute("update instances set expires_at=%s,status=%s where id=%s", (expiry, next_status, instance_id))
         db.execute("update licenses set status='used' where id=%s and status='expired'", (activation_id,))
         if renewal_id is not None:
             db.execute("update licenses set status='used' where id=%s", (renewal_id,))
     return address, expiry, days
 
 
-def revoke_instance(license_id):
+def set_instance_paused(license_id, paused):
     nodes = {node["id"]: node for node in node_rows()}
     with db_lock, db.transaction():
         row = db.execute(
-            """select i.id,i.node_id from instances i join licenses l on l.id=i.license_id
-            where i.license_id=%s and i.status in ('active','expired') and l.status in ('used','expired')
-            and l.kind='activation' for update of i""",
+            """select i.id,i.node_id,i.status,i.expires_at from instances i join licenses l on l.id=i.license_id
+            where i.license_id=%s and i.status in ('active','paused') and l.status='used'
+            and l.kind='activation' for update of i,l""",
             (license_id,),
         ).fetchone()
         if not row:
-            raise ValueError("没有可删除的雷达实例")
-        instance_id, node_id = row
+            raise ValueError("没有可暂停或恢复的雷达实例")
+        instance_id, node_id, instance_status, expires_at = row
+        if expires_at and datetime.fromisoformat(expires_at) <= now_utc():
+            raise ValueError("实例已到期，请续期后再恢复")
         if instance_has_migration(instance_id):
-            raise ValueError("请在迁移任务结束后删除雷达实例")
+            raise ValueError("实例正在更换节点，请在迁移任务结束后操作")
+        target_status = "paused" if paused else "active"
+        operation = "stop" if paused else "start"
+        if instance_status == target_status:
+            return target_status
         if node_id not in nodes:
-            raise ValueError("原节点不存在，无法确认容器已删除")
+            raise ValueError("实例所属节点不存在")
         try:
-            node_request(nodes[node_id], "DELETE", f"/v1/instances/{instance_id}")
+            node_request(nodes[node_id], "POST", f"/v1/instances/{instance_id}/{operation}")
         except NodeRequestError as error:
-            if error.status != 404:
-                raise ValueError("节点删除失败，卡密状态未修改") from error
+            message = "节点停止实例失败，状态未修改" if paused else "节点启动实例失败，状态未修改"
+            raise ValueError(message) from error
         except (RuntimeError, OSError) as error:
-            raise ValueError("无法确认节点已删除容器，请稍后重试") from error
-        db.execute("update instances set status='revoked' where id=%s", (instance_id,))
-        db.execute("update licenses set status='revoked' where id=%s", (license_id,))
+            message = "无法确认节点已停止实例，请稍后重试" if paused else "无法确认节点已恢复实例，请稍后重试"
+            raise ValueError(message) from error
+        db.execute("update instances set status=%s where id=%s", (target_status, instance_id))
         db.execute(
-            "insert into audit_logs(actor,action,target_type,target_id,payload) values('admin','revoke_instance','instance',%s,%s::jsonb)",
-            (instance_id, json.dumps({"license_id": license_id})),
+            "insert into audit_logs(actor,action,target_type,target_id,payload) values('admin',%s,'instance',%s,%s::jsonb)",
+            ("pause_instance" if paused else "resume_instance", instance_id, json.dumps({"license_id": license_id})),
         )
+    return target_status
+
+
+def delete_license(license_id):
+    with db_lock, db.transaction():
+        license_row = db.execute(
+            "select id,kind,status,code_prefix from licenses where id=%s for update",
+            (license_id,),
+        ).fetchone()
+        if not license_row:
+            raise ValueError("卡密不存在或已删除")
+        _, kind, license_status, code_prefix = license_row
+        instance = db.execute(
+            "select id,node_id,status from instances where license_id=%s for update",
+            (license_id,),
+        ).fetchone()
+        instance_id = None
+        node_id = None
+        if instance:
+            instance_id, node_id, instance_status = instance
+            if instance_status in ("creating", "stopping", "renewing"):
+                raise ValueError("实例正在处理中，请稍后再删除")
+            if instance_has_migration(instance_id):
+                raise ValueError("实例正在更换节点，请在迁移任务结束后删除")
+            if instance_status in ("active", "paused", "expired"):
+                node = db.execute("select id,api_url from nodes where id=%s", (node_id,)).fetchone()
+                if not node:
+                    raise ValueError("实例所属节点不存在，无法确认容器已删除")
+                try:
+                    node_request({"id": node[0], "api_url": node[1]}, "DELETE", f"/v1/instances/{instance_id}")
+                except NodeRequestError as error:
+                    raise ValueError("节点删除失败，卡密和实例记录未修改") from error
+                except (RuntimeError, OSError) as error:
+                    raise ValueError("无法确认节点已删除容器，请稍后重试") from error
+            elif instance_status != "revoked":
+                raise ValueError("实例状态不允许删除")
+        elif kind == "activation" and license_status in ("used", "expired", "creating"):
+            raise ValueError("卡密关联的实例记录不存在，暂不能删除")
+
+        db.execute(
+            "insert into audit_logs(actor,action,target_type,target_id,payload) values('admin','delete_license','license',%s,%s::jsonb)",
+            (license_id, json.dumps({"kind": kind, "status": license_status, "code_prefix": code_prefix,
+                                     "instance_id": instance_id, "node_id": node_id})),
+        )
+        if instance_id:
+            db.execute("delete from instances where id=%s", (instance_id,))
+        db.execute("delete from licenses where id=%s", (license_id,))
+    return instance_id is not None
 
 
 def refresh_node_traffic():
@@ -963,12 +1034,12 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
     with db_lock:
         licenses = db.execute(
             """select l.id,l.code_prefix,l.days,l.kind,l.status,i.node_id,i.address,i.expires_at,i.traffic_rx,i.traffic_tx,i.id,
-                      coalesce(i.container_name,left(i.container_id,12))
+                      coalesce(i.container_name,left(i.container_id,12)),i.status
             from licenses l left join instances i on i.license_id=l.id
             order by l.created_at desc,l.id limit 300"""
         ).fetchall()
         node_counts = dict(db.execute(
-            "select node_id,count(*) from instances where status in ('creating','active') group by node_id"
+            "select node_id,count(*) from instances where status in ('creating','active','paused') group by node_id"
         ).fetchall())
         license_counts = dict(db.execute(
             "select status,count(*) from licenses group by status"
@@ -1225,6 +1296,21 @@ class Handler(BaseHTTPRequestHandler):
             if not self.csrf_valid(form):
                 return self.send_admin_page("安全校验失败，请刷新页面后重试", 403)
             action = form.get("action", [""])[0]
+            if action == "set_instance_state":
+                paused = form.get("paused", [""])[0]
+                if paused not in ("0", "1"):
+                    return self.send_admin_page("实例状态参数无效", 400)
+                try:
+                    instance_status = set_instance_paused(form.get("license_id", [""])[0].strip(), paused == "1")
+                except ValueError as error:
+                    return self.send_admin_page(str(error), 409)
+                return self.redirect_admin("雷达实例已暂停，租期继续计算" if instance_status == "paused" else "雷达实例已恢复")
+            if action == "delete_license":
+                try:
+                    deleted_instance = delete_license(form.get("license_id", [""])[0].strip())
+                except ValueError as error:
+                    return self.send_admin_page(str(error), 409)
+                return self.redirect_admin("雷达实例和卡密已删除" if deleted_instance else "卡密已删除")
             if action == "change_admin_password":
                 current_password = form.get("current_password", [""])[0]
                 new_password = form.get("new_password", [""])[0]
@@ -1330,28 +1416,30 @@ class Handler(BaseHTTPRequestHandler):
                 if not retried.rowcount:
                     return self.send_admin_page("没有可重试的迁移任务", 409)
                 return self.redirect_admin("迁移任务已重新排队")
-            if action == "revoke_license":
-                license_id = form.get("license_id", [""])[0]
-                with db_lock:
-                    result = db.execute("update licenses set status='revoked' where id=%s and status='new'", (license_id,))
-                if result.rowcount != 1:
-                    return self.send_admin_page("卡密不存在或已使用，不能撤销", 409)
-                return self.redirect_admin("未使用卡密已撤销")
-            if action == "revoke_instance":
+            if action in ("revoke_license", "revoke_instance"):
                 try:
-                    revoke_instance(form.get("license_id", [""])[0].strip())
+                    deleted_instance = delete_license(form.get("license_id", [""])[0].strip())
                 except ValueError as error:
                     return self.send_admin_page(str(error), 409)
-                return self.redirect_admin("雷达实例已删除，卡密已撤销")
-            if action == "revoke_selected":
+                return self.redirect_admin("雷达实例和卡密已删除" if deleted_instance else "卡密已删除")
+            if action in ("delete_selected", "revoke_selected"):
                 license_ids = list(dict.fromkeys(form.get("license_ids", [])))
                 if not 1 <= len(license_ids) <= 300:
-                    return self.send_admin_page("请选择本页要撤销的卡密", 400)
-                with db_lock:
-                    removed = db.execute(
-                        "update licenses set status='revoked' where status='new' and id=any(%s)", (license_ids,),
-                    ).rowcount
-                return self.redirect_admin(f"已撤销 {removed} 张未使用卡密，跳过 {len(license_ids) - removed} 张")
+                    return self.send_admin_page("请选择本页要删除的卡密", 400)
+                removed = 0
+                instances_removed = 0
+                failures = []
+                for license_id in license_ids:
+                    try:
+                        if delete_license(license_id):
+                            instances_removed += 1
+                        removed += 1
+                    except ValueError as error:
+                        failures.append(f"{license_id[:8]}：{error}")
+                message = f"已删除 {removed} 张卡密及 {instances_removed} 个雷达实例"
+                if failures:
+                    message += f"，{len(failures)} 张未能删除\n" + "\n".join(failures[:10])
+                return self.redirect_admin(message)
             if action == "enroll":
                 fields = {
                     "node_id": "", "name": "", "public_ip": "", "api_url": "",
@@ -1370,7 +1458,7 @@ class Handler(BaseHTTPRequestHandler):
                     public_ip = normalize_public_host(public_ip)
                     field = "api_url"
                     if not valid_node_api_url(api_url):
-                        raise ValueError("控制 API 地址需包含协议。私网可用 HTTP（如 http://10.8.0.2:8081），公网需使用 HTTPS")
+                        raise ValueError("控制 API 填私网 HTTP 地址，或使用标准 443 端口的 HTTPS 节点域名；公网 HTTPS 域名会由安装程序配置 Caddy")
                     field = "capacity"
                     capacity = max(1, min(10000, int(values[field])))
                     field = "bandwidth_mbps"
@@ -1447,7 +1535,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError
                 except ValueError:
                     return self.send_admin_page("请填写有效的卡密用途、数量和天数", 400)
-                issued = [(secrets.token_hex(16), secrets.token_urlsafe(18)) for _ in range(count)]
+                issued = [(secrets.token_hex(16), generate_card_code(kind, days)) for _ in range(count)]
                 created_at = now_utc().isoformat(timespec="seconds")
                 with db_lock, db.transaction(), db.cursor() as cursor:
                     cursor.executemany(
@@ -1501,10 +1589,10 @@ class Handler(BaseHTTPRequestHandler):
                     license_id, days, state = license_row
                     if state != "new":
                         if state == "used":
-                            record = db.execute("select address,expires_at from instances where license_id=%s and status='active' order by created_at desc limit 1", (license_id,)).fetchone()
+                            record = db.execute("select address,expires_at,status from instances where license_id=%s and status in ('active','paused') order by created_at desc limit 1", (license_id,)).fetchone()
                             if record:
-                                address, expires_at = record
-                                output.append(AccessResult("已开通", address, expires_at))
+                                address, expires_at, instance_status = record
+                                output.append(AccessResult("已暂停，请联系管理员恢复" if instance_status == "paused" else "已开通", address if instance_status == "active" else "", expires_at if instance_status == "active" else ""))
                             else:
                                 output.append(AccessResult("卡密已使用，当前没有可用实例"))
                             continue

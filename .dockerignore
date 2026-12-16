@@ -8,4 +8,6 @@ legacy-instances.json
 __pycache__/
 **/__pycache__/
 *.pyc
+*.part
+*.source
 .git/

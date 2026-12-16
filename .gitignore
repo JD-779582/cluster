@@ -24,6 +24,8 @@ postgres-data/
 *.hmac
 *.tar
 *.tar.gz
+*.part
+*.source
 
 node-secrets.json
 node-secrets.json.*

@@ -353,15 +353,9 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         </article>""")
 
     license_rows = []
-    for license_id, prefix, days, kind, state, node_id, address, expires, traffic_rx, traffic_tx, instance_id, container_name in licenses:
+    for license_id, prefix, days, kind, state, node_id, address, expires, traffic_rx, traffic_tx, instance_id, container_name, instance_state in licenses:
         action = "—"
-        if state == "new":
-            action = f"""<form method='post' action='/admin'>{csrf}
-              <input type="hidden" name="action" value="revoke_license">
-              <input type="hidden" name="license_id" value="{escape(license_id)}">
-              <button class="danger" data-confirm="撤销这张未使用卡密？">撤销</button>
-            </form>"""
-        elif kind == "activation" and state in ("used", "expired") and node_id:
+        if kind == "activation" and state in ("used", "expired") and node_id:
             action = f"""<form method='post' action='/admin'>{csrf}
               <input type="hidden" name="action" value="extend_instance">
               <input type="hidden" name="license_id" value="{escape(license_id)}">
@@ -369,7 +363,21 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
               <button class="secondary">续期</button>
             </form>"""
             options = "".join(f'<option value="{escape(item["id"])}">{escape(item["name"])}</option>' for item in nodes if item["id"] != node_id and is_healthy(item))
-            if state == "used" and options:
+            if state == "used" and instance_state == "active":
+                action += f"""<form method='post' action='/admin'>{csrf}
+              <input type="hidden" name="action" value="set_instance_state">
+              <input type="hidden" name="license_id" value="{escape(license_id)}">
+              <input type="hidden" name="paused" value="1">
+              <button class="secondary" data-confirm="暂停后容器将停止运行，租期继续计算。确认暂停？">暂停</button>
+            </form>"""
+            elif state == "used" and instance_state == "paused":
+                action += f"""<form method='post' action='/admin'>{csrf}
+              <input type="hidden" name="action" value="set_instance_state">
+              <input type="hidden" name="license_id" value="{escape(license_id)}">
+              <input type="hidden" name="paused" value="0">
+              <button class="secondary">恢复</button>
+            </form>"""
+            if state == "used" and instance_state == "active" and options:
                 action += f"""<form method='post' action='/admin'>{csrf}
               <input type="hidden" name="action" value="migrate_instance">
               <input type="hidden" name="license_id" value="{escape(license_id)}">
@@ -377,23 +385,24 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
               <select name="target_node_id" aria-label="目标节点">{options}</select>
               <button class="secondary" data-confirm="迁移完成后客户需要使用新的域名和端口。提交迁移？">更换节点</button>
             </form>"""
-            action += f"""<form method='post' action='/admin' onsubmit="return confirm('删除雷达容器并撤销卡密？')">{csrf}
-              <input type="hidden" name="action" value="revoke_instance">
-              <input type="hidden" name="license_id" value="{escape(license_id)}">
-              <button class="danger">删除实例</button>
-            </form>"""
-        tone = {"new": "neutral", "used": "good", "creating": "warn"}.get(state, "bad")
+        action += f"""<form method='post' action='/admin'>{csrf}
+          <input type="hidden" name="action" value="delete_license">
+          <input type="hidden" name="license_id" value="{escape(license_id)}">
+          <button class="danger" data-confirm="删除卡密及其关联的雷达实例？此操作无法撤销。">删除</button>
+        </form>"""
+        display_state = "paused" if kind == "activation" and state == "used" and instance_state == "paused" else state
+        tone = {"new": "neutral", "used": "good", "creating": "warn", "paused": "warn"}.get(display_state, "bad")
         traffic = (
             f'<span data-instance-traffic="{escape(instance_id)}">等待采样</span>'
             f'<small>累计 ↑ {traffic_tx} B · ↓ {traffic_rx} B</small>'
-            if instance_id and state == "used" else "—"
+            if instance_id and state == "used" and instance_state == "active" else "—"
         )
         license_rows.append(f"""<tr data-status="{escape(state)}">
-          <td data-label="选择">{f'<input type="checkbox" name="license_ids" value="{escape(license_id)}" form="revoke-selected" aria-label="选择此卡密">' if state == "new" else '—'}</td>
+          <td data-label="选择"><input type="checkbox" name="license_ids" value="{escape(license_id)}" form="delete-selected" aria-label="选择此卡密"></td>
           <th scope="row" class="mono" data-label="卡密">{escape(prefix)}…</th>
           <td data-label="用途">{'续期' if kind == 'renewal' else '开通'}</td><td data-label="期限">{days} 天</td>
-          <td data-label="状态"><span class="state {tone}">{escape(LICENSE_STATUS.get(state, state))}</span></td>
-          <td data-label="节点 / 容器">{escape(node_id or '—')}<small class="mono">{escape(container_name or '')}</small></td><td class="mono" data-label="连接地址">{escape(address or '—')}</td>
+          <td data-label="状态"><span class="state {tone}">{'已暂停' if display_state == 'paused' else escape(LICENSE_STATUS.get(state, state))}</span></td>
+          <td data-label="节点 / 容器">{escape(node_id or '—')}<small class="mono">{escape(container_name or '')}</small>{f'<small class="state {tone}">{"已暂停" if display_state == "paused" else "运行中" if instance_state == "active" else ""}</small>' if instance_state in ("active", "paused") else ''}</td><td class="mono" data-label="连接地址">{escape(address or '—')}</td>
           <td data-label="到期时间（UTC+8）">{escape(display_time(expires))}</td><td class="mono" data-label="流量">{traffic}</td><td data-label="操作">{action}</td>
         </tr>""")
 
@@ -456,14 +465,14 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
                 <label>节点 ID{enrollment_input('node_id', 'required pattern="[A-Za-z0-9_&#92;-]+"')}</label>
                 <label>节点名称{enrollment_input('name', 'required')}</label>
                 <label>节点域名或公网地址{enrollment_input('public_ip', 'placeholder="例如 hk1.ld.852079.xyz" required')}</label>
-                <label>控制 API 地址{enrollment_input('api_url', 'type="url" placeholder="http://10.8.0.2:8081" required')}</label>
+                <label>控制 API 地址{enrollment_input('api_url', 'type="url" placeholder="http://10.8.0.2:8081 或 https://hk1-api.example.com" required')}</label>
                 <label>实例容量{enrollment_input('capacity', 'type="number" min="1" max="10000"', '100')}</label>
                 <label>带宽上限（Mbps）{enrollment_input('bandwidth_mbps', 'type="number" min="1" max="100000" required', '100')}</label>
                 <label>端口起点{enrollment_input('port_min', 'type="number" min="9000" max="25000"', '9000')}</label>
                 <label>端口终点{enrollment_input('port_max', 'type="number" min="9000" max="25000"', '25000')}</label>
                 <label>客户端 IP/CIDR{enrollment_input('client_cidrs', 'placeholder="可选，多个网段用逗号分隔"')}</label>
               </div>
-              <div class="form-actions"><button>生成接入命令</button><p class="helper">注册码 15 分钟有效。控制 API 使用私网地址或 HTTPS。</p></div>
+              <div class="form-actions"><button>生成接入命令</button><p class="helper">私网填写 HTTP 地址。公网 HTTPS 域名会在节点上自动安装 Caddy，需先解析到节点并开放 TCP 80、443。面板服务器兼作节点时可用 Docker 网关地址。</p></div>
             </form>
           </section>
           <section id="issue-codes" class="section">
@@ -475,6 +484,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
                 <label>生成数量<input name="count" type="number" min="1" max="100" value="1"></label>
                 <label>有效天数<input name="days" type="number" min="1" max="3650" value="30"></label>
               </div>
+              <p class="helper card-format-help">卡密格式为首组类别+天数+随机补位，后面三组各 4 位大写字母或数字。开通示例 CRE30XX-XXXX-XXXX-XXXX，续期示例 REN30XX-XXXX-XXXX-XXXX。</p>
               <div class="form-actions"><button>生成卡密</button></div>
             </form>
           </section>
@@ -484,10 +494,10 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
               <label>搜索记录<input id="license-search" type="search" placeholder="卡密、节点或连接地址"></label>
               <label>状态<select id="license-status"><option value="">全部状态</option>{status_options}</select></label>
             </div>
-            <form id="revoke-selected" method="post" action="/admin" hidden>{csrf}
-              <input type="hidden" name="action" value="revoke_selected">
-              <label><input id="select-page" type="checkbox"> 全选本页</label>
-              <button type="submit" class="danger" disabled>撤销所选</button>
+            <form id="delete-selected" method="post" action="/admin" hidden>{csrf}
+              <input type="hidden" name="action" value="delete_selected">
+              <label><input id="select-page" type="checkbox"> 全选本页卡密</label>
+              <button type="submit" class="danger" disabled>删除所选</button>
               <span class="helper" id="license-count" aria-live="polite">最近 {len(licenses)} 条</span>
             </form>
             {licenses_table}
@@ -563,9 +573,9 @@ const search = document.querySelector('#license-search');
 if (search) {
   const status = document.querySelector('#license-status');
   const rows = [...document.querySelectorAll('#licenses tr[data-status]')];
-  const bulk = document.querySelector('#revoke-selected');
+  const bulk = document.querySelector('#delete-selected');
   const selectPage = document.querySelector('#select-page');
-  const boxes = rows.flatMap(row => [...row.querySelectorAll('input[name=codes]')]);
+  const boxes = rows.flatMap(row => [...row.querySelectorAll('input[name=license_ids]')]);
   const visibleBoxes = () => boxes.filter(box => !box.closest('tr').hidden);
   function syncSelection() {
     const visible = visibleBoxes();
@@ -582,7 +592,7 @@ if (search) {
   });
   boxes.forEach(box => box.addEventListener('change', syncSelection));
   bulk.addEventListener('submit', event => {
-    if (!confirm('撤销所选未使用卡密？')) event.preventDefault();
+    if (!confirm('删除所选卡密及其关联的雷达实例？此操作无法撤销。')) event.preventDefault();
   });
   if (rows.length) document.querySelector('.filters').hidden = false;
   function filterRows() {
@@ -591,7 +601,7 @@ if (search) {
     for (const row of rows) {
       row.hidden = (status.value && status.value !== row.dataset.status)
         || !row.textContent.toLocaleLowerCase().includes(query);
-      if (row.hidden) row.querySelectorAll('input[name=codes]').forEach(box => box.checked = false);
+      if (row.hidden) row.querySelectorAll('input[name=license_ids]').forEach(box => box.checked = false);
       if (!row.hidden) visible++;
     }
     document.querySelector('#license-count').textContent = '显示 ' + visible + ' / ' + rows.length + ' 条';

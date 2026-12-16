@@ -292,6 +292,7 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
             self.assertEqual(generated.status, 303)
             codes = app.ADMIN_NOTICES.pop(session).splitlines()[1:]
             self.assertEqual(len(codes), 2)
+            self.assertRegex(codes[0], r"^REN14[A-Z0-9]{2}(?:-[A-Z0-9]{4}){3}$")
             with app.db_lock:
                 hashes = [app.license_digest(code) for code in codes]
                 rows = app.db.execute("select days,kind,status from licenses where code_hash=any(%s)", (hashes,)).fetchall()
@@ -411,7 +412,7 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
                 app.db.execute("delete from licenses where id=%s", (license_id,))
                 app.db.execute("delete from nodes where id=%s", (node_id,))
 
-    def test_admin_delete_revokes_only_after_node_confirms_deletion(self):
+    def test_admin_delete_removes_license_and_instance_only_after_node_confirms_deletion(self):
         app = self.controller
         suffix = uuid.uuid4().hex
         node_id = "delete-node-" + suffix
@@ -435,20 +436,71 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
         try:
             with unittest.mock.patch.object(app, "node_request", side_effect=OSError("node is offline")):
                 with self.assertRaisesRegex(ValueError, "无法确认"):
-                    app.revoke_instance(license_id)
+                    app.delete_license(license_id)
             with app.db_lock:
                 self.assertEqual(app.db.execute("select status from licenses where id=%s", (license_id,)).fetchone(), ("used",))
                 self.assertEqual(app.db.execute("select status from instances where id=%s", (instance_id,)).fetchone(), ("active",))
             with unittest.mock.patch.object(app, "node_request", return_value=(200, {"deleted": True})) as delete_call:
-                app.revoke_instance(license_id)
+                self.assertTrue(app.delete_license(license_id))
             self.assertEqual(delete_call.call_args.args[1:], ("DELETE", f"/v1/instances/{instance_id}"))
             with app.db_lock:
-                self.assertEqual(app.db.execute("select status from licenses where id=%s", (license_id,)).fetchone(), ("revoked",))
-                self.assertEqual(app.db.execute("select status from instances where id=%s", (instance_id,)).fetchone(), ("revoked",))
-                self.assertEqual(app.db.execute("select action from audit_logs where target_id=%s", (instance_id,)).fetchone(), ("revoke_instance",))
+                self.assertIsNone(app.db.execute("select status from licenses where id=%s", (license_id,)).fetchone())
+                self.assertIsNone(app.db.execute("select status from instances where id=%s", (instance_id,)).fetchone())
+                self.assertEqual(app.db.execute("select action from audit_logs where target_id=%s", (license_id,)).fetchone(), ("delete_license",))
         finally:
             with app.db_lock, app.db.transaction():
-                app.db.execute("delete from audit_logs where target_id=%s", (instance_id,))
+                app.db.execute("delete from audit_logs where target_id=%s", (license_id,))
+                app.db.execute("delete from instances where id=%s", (instance_id,))
+                app.db.execute("delete from licenses where id=%s", (license_id,))
+                app.db.execute("delete from nodes where id=%s", (node_id,))
+
+    def test_admin_can_pause_resume_and_delete_a_paused_instance(self):
+        app = self.controller
+        suffix = uuid.uuid4().hex
+        node_id = "paused-node-" + suffix
+        activation_code = "pause-card-" + suffix
+        license_id = "pause-license-" + suffix
+        instance_id = "pause-instance-" + suffix
+        expiry = (app.now_utc() + timedelta(days=5)).isoformat(timespec="seconds")
+        now = app.now_utc().isoformat(timespec="seconds")
+        with app.db_lock, app.db.transaction():
+            app.db.execute(
+                "insert into nodes(id,name,api_url,token_hash,public_ip,created_at) values(%s,%s,%s,%s,%s,%s)",
+                (node_id, "Pause test node", "http://127.0.0.1:8081", suffix, "node.example.test", now),
+            )
+            app.db.execute(
+                "insert into licenses(id,code_hash,code_prefix,days,status,created_at) values(%s,%s,%s,30,'used',%s)",
+                (license_id, app.license_digest(activation_code), app.license_prefix(activation_code), now),
+            )
+            app.db.execute(
+                "insert into instances(id,license_id,node_id,status,expires_at,created_at) values(%s,%s,%s,'active',%s,%s)",
+                (instance_id, license_id, node_id, expiry, now),
+            )
+        node = {"id": node_id, "api_url": "http://127.0.0.1:8081"}
+        try:
+            with unittest.mock.patch.object(app, "node_rows", return_value=[node]), unittest.mock.patch.object(
+                app, "node_request", return_value=(200, {})
+            ) as node_call:
+                self.assertEqual(app.set_instance_paused(license_id, True), "paused")
+                with app.db_lock:
+                    self.assertEqual(app.db.execute("select status from instances where id=%s", (instance_id,)).fetchone(), ("paused",))
+                    self.assertEqual(app.db.execute("select status from licenses where id=%s", (license_id,)).fetchone(), ("used",))
+
+                self.assertEqual(app.set_instance_paused(license_id, False), "active")
+                self.assertEqual(node_call.call_args.args[2], f"/v1/instances/{instance_id}/start")
+                with app.db_lock:
+                    self.assertEqual(app.db.execute("select status from instances where id=%s", (instance_id,)).fetchone(), ("active",))
+
+                self.assertEqual(app.set_instance_paused(license_id, True), "paused")
+                node_call.reset_mock()
+                self.assertTrue(app.delete_license(license_id))
+                self.assertEqual(node_call.call_args.args[1:], ("DELETE", f"/v1/instances/{instance_id}"))
+                with app.db_lock:
+                    self.assertIsNone(app.db.execute("select status from instances where id=%s", (instance_id,)).fetchone())
+                    self.assertIsNone(app.db.execute("select status from licenses where id=%s", (license_id,)).fetchone())
+        finally:
+            with app.db_lock, app.db.transaction():
+                app.db.execute("delete from audit_logs where target_id=%s", (license_id,))
                 app.db.execute("delete from instances where id=%s", (instance_id,))
                 app.db.execute("delete from licenses where id=%s", (license_id,))
                 app.db.execute("delete from nodes where id=%s", (node_id,))

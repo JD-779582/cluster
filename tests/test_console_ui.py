@@ -94,6 +94,32 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("18.5%", page)
         self.assertNotIn("</form></td>", page)
 
+    def test_admin_license_list_selects_all_cards_and_shows_instance_controls(self):
+        page = admin_page(
+            nodes=[],
+            node_counts={},
+            licenses=[
+                ("license-active", "CRE30XX", 30, "activation", "used", "node-a", "radar.example.test:24000", "2027-01-01T00:00:00+00:00", 0, 0, "instance-active", "nexoradar-24000", "active"),
+                ("license-paused", "CRE365X", 365, "activation", "used", "node-a", "radar.example.test:24001", "2027-01-01T00:00:00+00:00", 0, 0, "instance-paused", "nexoradar-24001", "paused"),
+                ("license-renewal", "REN30XX", 30, "renewal", "new", None, None, None, 0, 0, None, None, None),
+            ],
+            license_counts={"used": 2, "new": 1},
+            is_healthy=lambda node: True,
+            csrf_token="csrf-value",
+            message="",
+            error=False,
+        )
+
+        self.assertEqual(page.count('name="license_ids"'), 3)
+        self.assertIn('id="delete-selected"', page)
+        self.assertIn("全选本页卡密", page)
+        self.assertIn('name="action" value="delete_selected"', page)
+        self.assertIn('name="paused" value="1"', page)
+        self.assertIn('name="paused" value="0"', page)
+        self.assertEqual(page.count('name="action" value="delete_license"'), 3)
+        self.assertIn("CRE30XX…", page)
+        self.assertIn("REN30XX…", page)
+
 
 if __name__ == "__main__":
     unittest.main()
