@@ -1,0 +1,99 @@
+import unittest
+
+from console_ui import admin_page, customer_page
+
+
+class CustomerPageTests(unittest.TestCase):
+    def test_redeem_page_renders_safe_node_choices_and_live_rate_labels(self):
+        page = customer_page(
+            "redeem",
+            "",
+            (),
+            False,
+            node_options=[{
+                "id": 'node"1',
+                "name": "<img src=x onerror=alert(1)>",
+                "address": "radar.example.test",
+                "public_ip": "198.51.100.10",
+                "api_url": "http://10.0.0.2:8081",
+                "active_instances": 4,
+                "capacity": 20,
+                "upload_bytes_per_second": 1024,
+                "download_bytes_per_second": None,
+            }, {
+                "id": "node-b",
+                "name": "tokyo.node.example.test",
+                "address": "node.example.test",
+                "active_instances": 2,
+                "capacity": 10,
+                "bandwidth_mbps": 100,
+                "bandwidth_percent": 35.0,
+                "memory_usage": 21.0,
+                "upload_bytes_per_second": 100000,
+                "download_bytes_per_second": 200000,
+            }],
+        )
+
+        self.assertIn('name="node_id" value="" checked', page)
+        self.assertIn('value="node&quot;1"', page)
+        self.assertIn("&lt;img src=x onerror=alert(1)&gt;", page)
+        self.assertNotIn("<img src=x onerror=alert(1)>", page)
+        self.assertNotIn("radar.example.test", page)
+        self.assertNotIn("198.51.100.10", page)
+        self.assertNotIn("10.0.0.2", page)
+        self.assertNotIn("tokyo.node.example.test", page)
+        self.assertNotIn("node.example.test", page)
+        self.assertIn("100 Mbps", page)
+        self.assertIn("21%", page)
+        self.assertIn("4 / 20", page)
+        self.assertIn("1.0 KiB/s", page)
+        self.assertIn("采样中", page)
+
+    def test_redeem_page_keeps_card_lookup_available_without_nodes(self):
+        page = customer_page("redeem", "", (), False)
+
+        self.assertIn("暂时没有在线且有容量的节点", page)
+        self.assertIn('name="codes"', page)
+        self.assertIn("验证并开通", page)
+        self.assertIn('class="redeem-layout"', page)
+        self.assertIn('class="redeem-code-panel"', page)
+
+    def test_admin_node_card_keeps_node_controls_and_metrics(self):
+        page = admin_page(
+            nodes=[{
+                "id": "node-a",
+                "name": "东京",
+                "public_host": "radar.example.test",
+                "public_ip": "198.51.100.10",
+                "state": "online",
+                "enabled": True,
+                "active_instances": 4,
+                "capacity": 20,
+                "last_seen": "2026-12-16T10:00:00+00:00",
+                "api_ok": True,
+                "cpu_usage": 18.5,
+                "memory_usage": 42.0,
+                "disk_usage": 31.0,
+                "bandwidth_mbps": 1000,
+                "api_url": "https://control.internal",
+            }],
+            node_counts={},
+            licenses=[],
+            license_counts={"used": 0, "new": 0},
+            is_healthy=lambda node: True,
+            csrf_token="csrf-value",
+            message="",
+            error=False,
+        )
+
+        self.assertIn('<article class="node-record">', page)
+        self.assertIn('name="public_host"', page)
+        self.assertIn('name="bandwidth_mbps"', page)
+        self.assertIn('name="state"', page)
+        self.assertIn("东京", page)
+        self.assertIn("18.5%", page)
+        self.assertNotIn("</form></td>", page)
+
+
+if __name__ == "__main__":
+    unittest.main()

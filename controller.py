@@ -1,0 +1,1515 @@
+#!/usr/bin/env python3
+"""Central controller prototype for a multi-node NexoRadar deployment."""
+import hashlib
+import hmac
+import html
+import json
+import logging
+import math
+import ipaddress
+import os
+import re
+import secrets
+import shlex
+import threading
+import time
+from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlsplit
+import psycopg
+from card_codes import digest as card_digest, prefix as card_prefix
+from argon2 import PasswordHasher, extract_parameters
+from argon2.exceptions import InvalidHashError, VerificationError
+from argon2.low_level import Type
+from console_ui import LICENSE_STATUS, AccessResult, admin_page, customer_page
+from scheduling import available_nodes, select_node
+
+DATABASE_URL = os.environ.get("DATABASE_URL")
+ADMIN_PASSWORD_HASH = os.environ.get("ADMIN_PASSWORD_HASH", "")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+PASSWORD_HASHER = PasswordHasher()
+if ADMIN_PASSWORD_HASH:
+    if extract_parameters(ADMIN_PASSWORD_HASH).type is not Type.ID:
+        raise ValueError("ADMIN_PASSWORD_HASH must be an Argon2id hash")
+elif not ADMIN_PASSWORD:
+    raise ValueError("Set ADMIN_PASSWORD_HASH to an Argon2id hash or configure ADMIN_PASSWORD")
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "http://localhost:8080").rstrip("/")
+
+
+def session_cookie_secure(public_url):
+    return "; Secure" if urlsplit(public_url).scheme == "https" else ""
+
+
+COOKIE_SECURE = session_cookie_secure(PUBLIC_URL)
+PORT = int(os.environ.get("CONTROLLER_PORT", "8080"))
+HEARTBEAT_MAX_AGE = int(os.environ.get("HEARTBEAT_MAX_AGE", "120"))
+TRUSTED_PROXY_NETWORKS = [ipaddress.ip_network(value.strip(), strict=False) for value in os.environ.get("TRUSTED_PROXY_CIDRS", "127.0.0.1/32,::1/128").split(",") if value.strip()]
+PRIVATE_NODE_API_NETWORKS = [ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10", "::1/128")]
+
+
+def connect_database():
+    if DATABASE_URL:
+        return psycopg.connect(DATABASE_URL, autocommit=True)
+    return psycopg.connect(
+        host=os.environ.get("PGHOST", "postgres"),
+        port=int(os.environ.get("PGPORT", "5432")),
+        dbname=os.environ.get("PGDATABASE", "nexoradar"),
+        user=os.environ.get("PGUSER", "nexoradar"),
+        password=os.environ["PGPASSWORD"],
+        autocommit=True,
+    )
+
+
+db = connect_database()
+legacy_license_table = db.execute(
+    "select 1 from information_schema.columns where table_schema=current_schema() and table_name='licenses' and column_name='code'"
+).fetchone()
+if legacy_license_table:
+    raise RuntimeError("Legacy plaintext card database detected. Back it up and run migrate_plaintext_cards.py before starting this controller.")
+with db.cursor() as cursor:
+    cursor.execute("""
+create table if not exists nodes (
+  id text primary key, name text not null, api_url text not null,
+  token_hash text not null, public_ip text not null, public_host text not null default '', enabled integer not null default 1,
+  capacity integer not null default 100, bandwidth_mbps integer not null default 100, port_min integer not null default 9000,
+  port_max integer not null default 25000, last_seen text, active_instances integer not null default 0,
+  client_cidrs jsonb not null default '[]'::jsonb, api_ok boolean not null default false,
+  state text not null default 'online', cpu_usage numeric not null default 0, memory_usage numeric not null default 0, disk_usage numeric not null default 0,
+  api_checked_at text, created_at text not null
+)
+""")
+    cursor.execute("alter table nodes add column if not exists active_instances integer not null default 0")
+    cursor.execute("alter table nodes add column if not exists bandwidth_mbps integer not null default 100")
+    cursor.execute("alter table nodes add column if not exists public_host text not null default ''")
+    cursor.execute("alter table nodes add column if not exists client_cidrs jsonb not null default '[]'::jsonb")
+    cursor.execute("alter table nodes add column if not exists api_ok boolean not null default false")
+    cursor.execute("alter table nodes add column if not exists api_checked_at text")
+    cursor.execute("alter table nodes add column if not exists state text not null default 'online'")
+    cursor.execute("alter table nodes add column if not exists cpu_usage numeric not null default 0")
+    cursor.execute("alter table nodes add column if not exists memory_usage numeric not null default 0")
+    cursor.execute("alter table nodes add column if not exists disk_usage numeric not null default 0")
+    cursor.execute("""
+create table if not exists licenses (
+  id text primary key, code_hash text not null unique, code_prefix text not null,
+  days integer not null, kind text not null default 'activation', status text not null default 'new',
+  created_at text not null
+)
+""")
+    cursor.execute("alter table licenses add column if not exists kind text not null default 'activation'")
+    cursor.execute("""
+create table if not exists instances (
+  id text primary key, license_id text not null unique, node_id text not null,
+  container_id text, port integer, public_host text not null default '', address text, status text not null,
+  expires_at text, traffic_rx bigint not null default 0, traffic_tx bigint not null default 0, created_at text not null,
+  foreign key(license_id) references licenses(id), foreign key(node_id) references nodes(id)
+)
+""")
+    cursor.execute("create index if not exists instances_active_expiry_idx on instances(expires_at) where status='active'")
+    cursor.execute("create index if not exists instances_node_status_idx on instances(node_id,status)")
+    cursor.execute("alter table instances add column if not exists public_host text not null default ''")
+    cursor.execute("alter table instances add column if not exists container_name text")
+    cursor.execute("alter table instances add column if not exists traffic_rx bigint not null default 0")
+    cursor.execute("alter table instances add column if not exists traffic_tx bigint not null default 0")
+    cursor.execute("alter table instances add column if not exists traffic_sampled_at timestamptz")
+    cursor.execute("alter table instances add column if not exists traffic_upload_rate double precision")
+    cursor.execute("alter table instances add column if not exists traffic_download_rate double precision")
+    cursor.execute("alter table instances add column if not exists create_attempts integer not null default 0")
+    cursor.execute("alter table instances add column if not exists create_retry_at timestamptz not null default now()")
+    cursor.execute("create index if not exists instances_create_retry_idx on instances(create_retry_at) where status='creating'")
+    cursor.execute("""
+create table if not exists enrollment_tokens (
+  token_hash text primary key, node_id text not null, name text not null,
+  public_ip text not null, api_url text not null default '', capacity integer not null,
+  bandwidth_mbps integer not null default 100, port_min integer not null,
+  port_max integer not null, client_cidrs jsonb not null default '[]'::jsonb,
+  expires_at timestamptz not null, used_at timestamptz
+)
+""")
+    cursor.execute("alter table enrollment_tokens add column if not exists client_cidrs jsonb not null default '[]'::jsonb")
+    cursor.execute("alter table enrollment_tokens add column if not exists api_url text not null default ''")
+    cursor.execute("alter table enrollment_tokens add column if not exists bandwidth_mbps integer not null default 100")
+    cursor.execute("""create table if not exists jobs (id text primary key, job_type text not null, idempotency_key text not null unique, license_id text, instance_id text, node_id text, status text not null, attempts integer not null default 0, error_message text, created_at text not null, finished_at text)""")
+    cursor.execute("alter table jobs add column if not exists source_node_id text")
+    cursor.execute("alter table jobs add column if not exists source_container_id text")
+    cursor.execute("alter table jobs add column if not exists phase text not null default 'prepare'")
+    cursor.execute("alter table jobs add column if not exists next_attempt_at timestamptz not null default now()")
+    cursor.execute("""update jobs set status='interrupted', error_message='源容器身份缺失，无法恢复旧版任务'
+        where job_type='migrate' and source_node_id is null and status in ('pending','running','failed')""")
+    cursor.execute("""create unique index if not exists jobs_one_migration_per_instance_idx on jobs(instance_id)
+        where job_type='migrate' and status in ('pending','running','cleanup','needs_attention')""")
+    cursor.execute("""create table if not exists audit_logs (id bigserial primary key, actor text not null, action text not null, target_type text, target_id text, payload jsonb not null default '{}'::jsonb, created_at timestamptz not null default now())""")
+db_lock = threading.Lock()
+
+
+def reconnect_database():
+    global db
+    with db_lock:
+        try:
+            db.close()
+        except Exception:
+            logging.exception("Could not close the stale PostgreSQL connection")
+        db = connect_database()
+
+
+sessions = {}
+session_lock = threading.Lock()
+LOGIN_WINDOW = 300
+LOGIN_ATTEMPTS = 5
+login_attempts = {}
+login_lock = threading.Lock()
+login_slots = threading.BoundedSemaphore(4)
+REDEEM_RESULTS = {}
+ADMIN_NOTICES = {}
+SECRETS_PATH = os.environ.get("NODE_SECRETS_FILE", "/data/node-secrets.json")
+os.makedirs(os.path.dirname(SECRETS_PATH), exist_ok=True)
+try:
+    with open(SECRETS_PATH, encoding="utf-8") as secret_file:
+        NODE_SECRETS = json.load(secret_file)
+except FileNotFoundError:
+    NODE_SECRETS = {}
+
+
+def save_node_secrets():
+    temporary = SECRETS_PATH + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as secret_file:
+        json.dump(NODE_SECRETS, secret_file)
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, SECRETS_PATH)
+
+
+def now_utc():
+    return datetime.now(timezone.utc)
+
+
+def verify_admin_password(password):
+    if ADMIN_PASSWORD_HASH:
+        try:
+            return PASSWORD_HASHER.verify(ADMIN_PASSWORD_HASH, password)
+        except (InvalidHashError, VerificationError):
+            return False
+    return hmac.compare_digest(password.encode(), ADMIN_PASSWORD.encode())
+
+
+def admin_login_status(source, password):
+    now = time.monotonic()
+    with login_lock:
+        for address, (_, expiry) in list(login_attempts.items()):
+            if expiry <= now:
+                del login_attempts[address]
+        count, expiry = login_attempts.get(source, (0, now + LOGIN_WINDOW))
+        if count >= LOGIN_ATTEMPTS or not login_slots.acquire(blocking=False):
+            return 429
+        login_attempts[source] = (count + 1, expiry)
+    try:
+        if verify_admin_password(password):
+            with login_lock:
+                login_attempts.pop(source, None)
+            return 200
+        return 403
+    finally:
+        login_slots.release()
+
+
+def valid_node_api_url(value):
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        return False
+    if not parsed.hostname or parsed.username is not None or port == 0 or parsed.scheme not in ("http", "https"):
+        return False
+    if parsed.scheme == "https":
+        return True
+    host = parsed.hostname.lower().rstrip(".")
+    if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(address.version == network.version and address in network for network in PRIVATE_NODE_API_NETWORKS)
+
+
+class NodeRequestError(RuntimeError):
+    def __init__(self, status, detail):
+        super().__init__(f"Node returned HTTP {status}: {detail}")
+        self.status = status
+        self.error_code = None
+        try:
+            payload = json.loads(detail)
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict):
+            self.error_code = payload.get("code")
+
+
+class RejectNodeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, file, status, message, headers, new_url):
+        return None
+
+
+NODE_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}), RejectNodeRedirect())
+
+
+def node_request(node, method, path, body=None):
+    if not valid_node_api_url(node.get("api_url", "")):
+        raise RuntimeError("Node API URL is not HTTPS or a private-network HTTP address")
+    # The controller stores only token hashes. The raw token is provided at registration,
+    # then retained in memory for this prototype so it is never written to the database.
+    secret = NODE_SECRETS.get(node["id"])
+    if not secret:
+        raise RuntimeError("Node credential is unavailable in controller memory")
+    payload = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(
+        node["api_url"].rstrip("/") + path,
+        data=payload,
+        method=method,
+        headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json"},
+    )
+    try:
+        with NODE_HTTP.open(request, timeout=15) as response:
+            return response.status, json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode(errors="replace")
+        raise NodeRequestError(error.code, detail) from error
+
+
+def node_rows():
+    with db_lock:
+        rows = db.execute("select id,name,api_url,token_hash,public_ip,public_host,enabled,capacity,bandwidth_mbps,port_min,port_max,last_seen,active_instances,client_cidrs,api_ok,api_checked_at,state,cpu_usage,memory_usage,disk_usage from nodes").fetchall()
+    return [dict(zip(("id", "name", "api_url", "token_hash", "public_ip", "public_host", "enabled", "capacity", "bandwidth_mbps", "port_min", "port_max", "last_seen", "active_instances", "client_cidrs", "api_ok", "api_checked_at", "state", "cpu_usage", "memory_usage", "disk_usage"), row)) for row in rows]
+
+
+def node_public_host(node):
+    return (node.get("public_host") or node.get("public_ip") or "").strip()
+
+
+def normalize_license_code(code):
+    return code.strip()
+
+
+def license_digest(code):
+    return card_digest(code)
+
+
+def license_prefix(code):
+    normalized = normalize_license_code(code)
+    return card_prefix(normalized) if normalized else ""
+
+
+def find_license(code, kind=None):
+    normalized = normalize_license_code(code)
+    if not normalized or len(normalized) > 256:
+        return None
+    query = "select id,days,status from licenses where code_hash=%s"
+    parameters = [license_digest(normalized)]
+    if kind:
+        query += " and kind=%s"
+        parameters.append(kind)
+    return db.execute(query, parameters).fetchone()
+
+
+def resource_percentage(value):
+    if value is None:
+        return None
+    percentage = float(value)
+    if not math.isfinite(percentage) or not 0 <= percentage <= 100:
+        raise ValueError("invalid resource percentage")
+    return percentage
+
+
+def normalize_public_host(value):
+    host = value.strip().lower().rstrip(".")
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+    if not 1 <= len(host) <= 253 or not all(
+        re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+        for label in host.split(".")
+    ):
+        raise ValueError("请输入节点域名或 IP 地址")
+    return host
+
+
+def node_address_prefix(host):
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
+def current_node_host(node):
+    row = db.execute("select public_host,public_ip from nodes where id=%s for share", (node["id"],)).fetchone()
+    return (row[0] or row[1]) if row else node_public_host(node)
+
+
+def node_is_reachable(node):
+    if not node["enabled"] or not node["last_seen"] or not node["api_ok"] or not node["api_checked_at"]:
+        return False
+    try:
+        seen = datetime.fromisoformat(node["last_seen"])
+        checked = datetime.fromisoformat(node["api_checked_at"])
+        return (now_utc() - seen).total_seconds() <= HEARTBEAT_MAX_AGE and (now_utc() - checked).total_seconds() <= HEARTBEAT_MAX_AGE * 2
+    except ValueError:
+        return False
+
+
+def is_healthy(node):
+    return (
+        node.get("state", "online") == "online"
+        and node_is_reachable(node)
+        and node.get("memory_usage", 0) < 95
+        and node.get("disk_usage", 0) < 95
+    )
+
+
+def locked_node_capacity(connection, node_id):
+    """Call inside the transaction that reserves capacity for a new instance."""
+    node = connection.execute(
+        """select id,api_url,capacity,active_instances,enabled,state,last_seen,api_ok,api_checked_at
+        from nodes where id=%s for update""", (node_id,),
+    ).fetchone()
+    if not node:
+        return False
+    keys = ("id", "api_url", "capacity", "active_instances", "enabled", "state", "last_seen", "api_ok", "api_checked_at")
+    node = dict(zip(keys, node))
+    if not is_healthy(node):
+        return False
+    resources = connection.execute("select memory_usage,disk_usage from nodes where id=%s", (node_id,)).fetchone()
+    if resources and max(resources) >= 95:
+        return False
+    occupied = connection.execute(
+        """select count(*) from instances where node_id=%s and status in ('creating','active','stopping','renewing')""",
+        (node_id,),
+    ).fetchone()[0]
+    incoming = connection.execute(
+        """select count(*) from jobs where node_id=%s and job_type='migrate' and phase='prepare'
+        and status in ('pending','running','needs_attention')""", (node_id,),
+    ).fetchone()[0]
+    return max(occupied, node["active_instances"]) + incoming < node["capacity"]
+
+
+def probe_node(node):
+    secret = NODE_SECRETS.get(node["id"])
+    success = False
+    active = node["active_instances"]
+    if secret and hashlib.sha256(secret.encode()).hexdigest() == node["token_hash"]:
+        try:
+            _, health = node_request(node, "GET", "/v1/health")
+            success = health.get("node_id") == node["id"]
+            if success:
+                active = max(0, int(health.get("active_instances", active)))
+        except (OSError, RuntimeError, ValueError, TypeError):
+            pass
+    checked_at = now_utc().isoformat(timespec="seconds")
+    with db_lock:
+        db.execute("update nodes set api_ok=%s,api_checked_at=%s,active_instances=%s where id=%s", (success, checked_at, active, node["id"]))
+
+
+def probe_nodes():
+    nodes = node_rows()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(probe_node, node) for node in nodes]
+        for future in as_completed(futures):
+            try:
+                future.result()
+            except Exception:
+                logging.exception("Node API probe failed")
+
+
+def node_probe_loop():
+    while True:
+        try:
+            probe_nodes()
+        except Exception:
+            logging.exception("Node health probe loop failed")
+        threading.Event().wait(60)
+
+
+class SelectedNodeUnavailable(RuntimeError):
+    pass
+
+
+def schedulable_node_candidates():
+    # Nodes publish health every 30 seconds. Use the last heartbeat instead of
+    # synchronously probing each node on the customer redemption request.
+    candidates = [node for node in node_rows() if is_healthy(node)]
+    if not candidates:
+        return [], {}, False
+    with db_lock:
+        counts = dict(db.execute("select node_id,count(*) from instances where status in ('creating','active','stopping','renewing') group by node_id").fetchall())
+        incoming = dict(db.execute("""select node_id,count(*) from jobs where job_type='migrate' and phase='prepare'
+            and status in ('pending','running','needs_attention') group by node_id""").fetchall())
+    for node in candidates:
+        counts[node["id"]] = max(counts.get(node["id"], 0), node["active_instances"]) + incoming.get(node["id"], 0)
+    candidates = available_nodes(candidates, counts)
+    return candidates, counts, True
+
+
+def redeem_node_options():
+    """Return only schedulable node data safe for the public redemption page."""
+    candidates, counts, _ = schedulable_node_candidates()
+    if not candidates:
+        return []
+    node_ids = [node["id"] for node in candidates]
+    with db_lock:
+        traffic_rows = db.execute(
+            """select node_id,sum(traffic_upload_rate),sum(traffic_download_rate),max(traffic_sampled_at)
+               from instances where node_id=any(%s) and status='active'
+                 and traffic_sampled_at > now() - interval '60 seconds'
+               group by node_id""",
+            (node_ids,),
+        ).fetchall()
+    traffic = {}
+    for node_id, upload_bytes, download_bytes, sampled_at in traffic_rows:
+        traffic[node_id] = (
+            float(upload_bytes) if upload_bytes is not None else None,
+            float(download_bytes) if download_bytes is not None else None,
+            sampled_at.isoformat(timespec="seconds") if sampled_at else None,
+        )
+    options = []
+    for node in candidates:
+        upload_bytes, download_bytes, sampled_at = traffic.get(node["id"], (None, None, None))
+        if sampled_at is not None and (upload_bytes is not None or download_bytes is not None):
+            peak_bps = max(upload_bytes or 0, download_bytes or 0) * 8
+            bandwidth_percent_raw = peak_bps / (node["bandwidth_mbps"] * 1_000_000) * 100
+            bandwidth_percent = min(100.0, bandwidth_percent_raw)
+            bandwidth_overloaded = bandwidth_percent_raw > 100
+        else:
+            bandwidth_percent = None
+            bandwidth_overloaded = False
+        options.append({
+            "id": node["id"],
+            "name": node["name"],
+            "active_instances": counts[node["id"]],
+            "capacity": node["capacity"],
+            "bandwidth_mbps": node["bandwidth_mbps"],
+            "bandwidth_percent": bandwidth_percent,
+            "bandwidth_overloaded": bandwidth_overloaded,
+            "memory_usage": float(node["memory_usage"]),
+            "upload_bytes_per_second": upload_bytes,
+            "download_bytes_per_second": download_bytes,
+            "sampled_at": sampled_at,
+        })
+    return options
+
+
+def choose_node(client_ip=None, requested_node_id=None):
+    candidates, counts, has_healthy_nodes = schedulable_node_candidates()
+    if not candidates:
+        if requested_node_id:
+            raise SelectedNodeUnavailable("所选节点暂不可用或容量已满")
+        if not has_healthy_nodes:
+            raise RuntimeError("No healthy radar nodes are available")
+        raise RuntimeError("All healthy radar nodes are at capacity")
+    if requested_node_id:
+        selected = next((node for node in candidates if node["id"] == requested_node_id), None)
+        if selected is None:
+            raise SelectedNodeUnavailable("所选节点暂不可用或容量已满")
+        return selected
+    return select_node(candidates, counts, client_ip)
+
+
+def instance_has_migration(instance_id, preparing_only=False):
+    phase_filter = " and phase='prepare'" if preparing_only else ""
+    return db.execute(
+        "select 1 from jobs where instance_id=%s and job_type='migrate' "
+        "and status in ('pending','running','cleanup','needs_attention')" + phase_filter,
+        (instance_id,),
+    ).fetchone() is not None
+
+
+def expire_due_instances():
+    current = now_utc().isoformat(timespec="seconds")
+    with db_lock:
+        expired = db.execute("select id,license_id,node_id from instances where status='active' and expires_at<=%s", (current,)).fetchall()
+    for instance_id, license_id, initial_node_id in expired:
+        try:
+            nodes = {node["id"]:node for node in node_rows()}
+            with db_lock, db.transaction():
+                due = db.execute(
+                    "select node_id from instances where id=%s and status='active' and expires_at<=%s for update",
+                    (instance_id, current),
+                ).fetchone()
+                if not due or due[0] != initial_node_id or due[0] not in nodes or instance_has_migration(instance_id, preparing_only=True):
+                    continue
+                try:
+                    node_request(nodes[due[0]], "POST", f"/v1/instances/{instance_id}/stop")
+                except NodeRequestError as error:
+                    if error.status != 404 or error.error_code != "instance_not_found":
+                        raise
+                db.execute("update instances set status='expired' where id=%s and status='active'", (instance_id,))
+                db.execute("update licenses set status='expired' where id=%s and status='used'", (license_id,))
+        except (RuntimeError, OSError, urllib.error.URLError):
+            logging.exception("Could not expire cluster instance %s", instance_id)
+
+
+def extend_instance(activation_code, days, renewal_code=None):
+    activation = find_license(activation_code, "activation")
+    renewal = find_license(renewal_code, "renewal") if renewal_code else None
+    if not activation:
+        raise ValueError("原卡密没有可续期的实例")
+    return extend_instance_by_id(activation[0], days, renewal[0] if renewal else None)
+
+
+def extend_instance_by_id(activation_id, days, renewal_id=None):
+    nodes = {node["id"]:node for node in node_rows()}
+    with db_lock, db.transaction():
+        if renewal_id is not None:
+            renewal_row = db.execute(
+                "select days from licenses where id=%s and kind='renewal' and status='new' for update",
+                (renewal_id,),
+            ).fetchone()
+            if not renewal_row:
+                raise ValueError("续期卡密无效或已使用")
+            days = renewal_row[0]
+        target = db.execute(
+            """select i.id,i.address,i.expires_at,i.status,i.node_id from licenses l
+            join instances i on i.license_id=l.id where l.id=%s and l.kind='activation'
+            and l.status in ('used','expired') and i.status in ('active','expired')
+            for update of i""",
+            (activation_id,),
+        ).fetchone()
+        if not target:
+            raise ValueError("原卡密没有可续期的实例")
+        instance_id, address, expires_at, status, node_id = target
+        if instance_has_migration(instance_id):
+            raise ValueError("实例正在更换节点，请在迁移任务结束后续期")
+        now = now_utc()
+        previous_expiry = datetime.fromisoformat(expires_at) if expires_at else now
+        if previous_expiry.tzinfo is None:
+            previous_expiry = previous_expiry.replace(tzinfo=timezone.utc)
+        if status == "expired" or previous_expiry <= now:
+            node = nodes.get(node_id)
+            if not node:
+                raise ValueError("关联节点不存在，续期失败")
+            try:
+                node_request(node, "POST", f"/v1/instances/{instance_id}/start")
+            except NodeRequestError as error:
+                if error.status == 404 and error.error_code == "instance_not_found":
+                    raise ValueError("原雷达容器已删除，无法保留原地址续期") from error
+                raise ValueError("原雷达容器恢复失败，续期期限未修改") from error
+            except (OSError, RuntimeError) as error:
+                raise ValueError("无法确认雷达容器已恢复，续期期限未修改") from error
+        expiry = (max(previous_expiry, now) + timedelta(days=days)).astimezone(timezone.utc).isoformat(timespec="seconds")
+        db.execute("update instances set expires_at=%s,status='active' where id=%s", (expiry, instance_id))
+        db.execute("update licenses set status='used' where id=%s and status='expired'", (activation_id,))
+        if renewal_id is not None:
+            db.execute("update licenses set status='used' where id=%s", (renewal_id,))
+    return address, expiry, days
+
+
+def revoke_instance(license_id):
+    nodes = {node["id"]: node for node in node_rows()}
+    with db_lock, db.transaction():
+        row = db.execute(
+            """select i.id,i.node_id from instances i join licenses l on l.id=i.license_id
+            where i.license_id=%s and i.status in ('active','expired') and l.status in ('used','expired')
+            and l.kind='activation' for update of i""",
+            (license_id,),
+        ).fetchone()
+        if not row:
+            raise ValueError("没有可删除的雷达实例")
+        instance_id, node_id = row
+        if instance_has_migration(instance_id):
+            raise ValueError("请在迁移任务结束后删除雷达实例")
+        if node_id not in nodes:
+            raise ValueError("原节点不存在，无法确认容器已删除")
+        try:
+            node_request(nodes[node_id], "DELETE", f"/v1/instances/{instance_id}")
+        except NodeRequestError as error:
+            if error.status != 404:
+                raise ValueError("节点删除失败，卡密状态未修改") from error
+        except (RuntimeError, OSError) as error:
+            raise ValueError("无法确认节点已删除容器，请稍后重试") from error
+        db.execute("update instances set status='revoked' where id=%s", (instance_id,))
+        db.execute("update licenses set status='revoked' where id=%s", (license_id,))
+        db.execute(
+            "insert into audit_logs(actor,action,target_type,target_id,payload) values('admin','revoke_instance','instance',%s,%s::jsonb)",
+            (instance_id, json.dumps({"license_id": license_id})),
+        )
+
+
+def refresh_node_traffic():
+    """Persist byte counters and rates between fresh samples of the same container."""
+    for node in node_rows():
+        if not node_is_reachable(node):
+            continue
+        try:
+            _, traffic = node_request(node, "GET", "/v1/traffic")
+            with db_lock, db.transaction():
+                sampled = now_utc()
+                for instance_id, values in traffic.items():
+                    rx, tx = int(values["rx_bytes"]), int(values["tx_bytes"])
+                    # Match the physical container so a delayed sample from a
+                    # previous deployment cannot overwrite the current counters.
+                    container_id = values.get("container_id")
+                    if not container_id:
+                        continue
+                    if not all(0 <= amount < 2**63 for amount in (rx, tx)):
+                        continue
+                    previous = db.execute(
+                        """select traffic_rx,traffic_tx,traffic_sampled_at
+                           from instances where id=%s and node_id=%s and container_id=%s and status='active' for update""",
+                        (instance_id, node["id"], container_id),
+                    ).fetchone()
+                    if not previous:
+                        continue
+                    old_rx, old_tx, old_sample = previous
+                    elapsed = (sampled - old_sample).total_seconds() if old_sample else 0
+                    up = (tx - old_tx) / elapsed if 0 < elapsed <= 90 and tx >= old_tx else None
+                    down = (rx - old_rx) / elapsed if 0 < elapsed <= 90 and rx >= old_rx else None
+                    db.execute(
+                        """update instances set traffic_rx=%s,traffic_tx=%s,traffic_sampled_at=%s,
+                           traffic_upload_rate=%s,traffic_download_rate=%s where id=%s""",
+                        (rx, tx, sampled, up, down, instance_id),
+                    )
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+            logging.exception("Could not collect traffic for node %s", node["id"])
+
+
+def expire_instances():
+    while True:
+        try:
+            expire_due_instances()
+        except Exception:
+            logging.exception("Instance expiry loop failed")
+        threading.Event().wait(30)
+
+
+def traffic_loop():
+    while True:
+        try:
+            refresh_node_traffic()
+        except Exception:
+            logging.exception("Traffic collection loop failed")
+        threading.Event().wait(15)
+
+
+MIGRATION_MAX_ATTEMPTS = 4
+
+
+def enqueue_migration(license_id, expected_source, target_id):
+    """Reserve one migration and one target slot before any node side effects."""
+    if not license_id or not expected_source or not target_id or expected_source == target_id:
+        raise ValueError("请选择其他目标节点")
+    with db_lock, db.transaction():
+        if not locked_node_capacity(db, target_id):
+            raise ValueError("目标节点离线、暂停调度或容量已满")
+        instance = db.execute(
+            "select id,node_id,status,expires_at,container_id from instances where license_id=%s for update",
+            (license_id,),
+        ).fetchone()
+        if not instance or instance[1] != expected_source:
+            raise ValueError("实例或源节点已变化，请刷新列表")
+        instance_id, source_id, status, expires_at, container_id = instance
+        if status != "active" or not expires_at or datetime.fromisoformat(expires_at) <= now_utc():
+            raise ValueError("只有未到期的运行实例可以更换节点")
+        if not re.fullmatch(r"[0-9a-f]{64}", container_id or ""):
+            raise ValueError("当前实例缺少可验证的 Docker 容器 ID")
+        job_id = secrets.token_hex(16)
+        inserted = db.execute(
+            """insert into jobs(id,job_type,idempotency_key,license_id,instance_id,node_id,source_node_id,source_container_id,status,created_at)
+            values(%s,'migrate',%s,%s,%s,%s,%s,%s,'pending',%s) on conflict do nothing returning id""",
+            (job_id, job_id, license_id, instance_id, target_id, source_id, container_id, now_utc().isoformat(timespec="seconds")),
+        ).fetchone()
+        if not inserted:
+            raise ValueError("该实例已有迁移或旧容器清理任务")
+    return job_id
+
+
+def migration_source_matches(instance, source_id, container_id):
+    return bool(instance and instance[0] == source_id and instance[1] == "active" and instance[2] == container_id
+                and instance[3] and datetime.fromisoformat(instance[3]) > now_utc())
+
+
+def claim_migration_phase(connection, job):
+    job_id, instance_id, source_id, _, container_id, phase, status, attempts, next_attempt = job
+    if phase == "prepare":
+        with connection.transaction():
+            instance = connection.execute(
+                "select node_id,status,container_id,expires_at from instances where id=%s for update", (instance_id,),
+            ).fetchone()
+            if not migration_source_matches(instance, source_id, container_id):
+                connection.execute("""update jobs set phase='cancel',status='cleanup',attempts=0,
+                    next_attempt_at=now(),error_message='源实例已过期或变化' where id=%s""", (job_id,))
+                return "cancel", 0
+    if status == "needs_attention" or next_attempt > now_utc():
+        return None
+    if phase == "prepare":
+        connection.execute("update jobs set status='running' where id=%s", (job_id,))
+    return phase, attempts
+
+
+def perform_migration_phase(connection, job, phase):
+    job_id, instance_id, source_id, target_id, container_id, *_ = job
+    if phase in ("cleanup", "cancel"):
+        cleanup_id = source_id if phase == "cleanup" else target_id
+        node = next((item for item in node_rows() if item["id"] == cleanup_id), None)
+        if not node:
+            raise RuntimeError("清理节点记录不存在")
+        query = f"container_id={container_id}" if phase == "cleanup" else f"migration_id={job_id}"
+        node_request(node, "DELETE", f"/v1/instances/{instance_id}?{query}")
+        connection.execute("update jobs set status=%s,finished_at=%s,error_message=null where id=%s",
+                           ("succeeded" if phase == "cleanup" else "cancelled", now_utc().isoformat(timespec="seconds"), job_id))
+        return
+
+    target = next((item for item in node_rows() if item["id"] == target_id), None)
+    if not target or not is_healthy(target):
+        raise RuntimeError("目标节点暂时不可用")
+    _, created = node_request(target, "POST", "/v1/instances", {"instance_id": instance_id, "migration_id": job_id})
+    port = created.get("port")
+    new_container_id = created.get("container_id", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", new_container_id) or type(port) is not int or not 1 <= port <= 65535:
+        raise RuntimeError("目标节点返回了无效的容器信息")
+
+    with connection.transaction():
+        host_row = connection.execute("select public_host,public_ip from nodes where id=%s for share", (target_id,)).fetchone()
+        instance = connection.execute(
+            "select node_id,status,container_id,expires_at from instances where id=%s for update", (instance_id,),
+        ).fetchone()
+        if not migration_source_matches(instance, source_id, container_id):
+            connection.execute("""update jobs set phase='cancel',status='cleanup',attempts=0,
+                next_attempt_at=now(),error_message='源实例已过期或变化' where id=%s""", (job_id,))
+            return
+        if not host_row or not (host := host_row[0] or host_row[1]):
+            raise RuntimeError("目标节点未配置公网连接地址")
+        address = f"{node_address_prefix(host)}:{port}"
+        connection.execute(
+            """update instances set node_id=%s,container_id=%s,port=%s,public_host=%s,address=%s,container_name=%s,
+            traffic_rx=0,traffic_tx=0,traffic_sampled_at=null,traffic_upload_rate=null,
+            traffic_download_rate=null where id=%s""", (target_id, new_container_id, port, host, address, created.get("container_name"), instance_id),
+        )
+        connection.execute(
+            """update jobs set phase='cleanup',status='cleanup',attempts=0,next_attempt_at=now(),error_message=null where id=%s""",
+            (job_id,),
+        )
+        connection.execute(
+            """insert into audit_logs(actor,action,target_type,target_id,payload)
+            values('admin','migrate_instance','instance',%s,%s::jsonb)""",
+            (instance_id, json.dumps({"from": source_id, "to": target_id, "job_id": job_id})),
+        )
+
+
+def process_migration_jobs(connection):
+    # A session lock on the worker's own connection permits recovery on restart
+    # without running the same network side effects from two controller processes.
+    lock_id = 87643627175282123
+    if not connection.execute("select pg_try_advisory_lock(%s)", (lock_id,)).fetchone()[0]:
+        return
+    try:
+        jobs = connection.execute("""select id,instance_id,source_node_id,node_id,source_container_id,phase,status,attempts,next_attempt_at
+            from jobs j where job_type='migrate' and (
+                (status in ('pending','running','cleanup') and next_attempt_at<=now())
+                or (phase='prepare' and status in ('pending','running','needs_attention') and exists (
+                    select 1 from instances i where i.id=j.instance_id and i.expires_at::timestamptz <= now()
+                ))
+            ) order by next_attempt_at,id limit 20""").fetchall()
+        for job in jobs:
+            claimed = claim_migration_phase(connection, job)
+            if not claimed:
+                continue
+            phase, attempts = claimed
+            try:
+                perform_migration_phase(connection, job, phase)
+            except (RuntimeError, OSError, KeyError, TypeError, ValueError) as error:
+                attempts += 1
+                status = "needs_attention" if attempts >= MIGRATION_MAX_ATTEMPTS else "pending" if phase == "prepare" else "cleanup"
+                next_attempt = now_utc() + timedelta(seconds=15 * 2 ** min(attempts - 1, 3))
+                connection.execute("""update jobs set status=%s,attempts=%s,next_attempt_at=%s,error_message=%s where id=%s""",
+                                   (status, attempts, next_attempt, str(error)[:500], job[0]))
+                logging.warning("Migration %s phase %s failed (attempt %s)", job[0], phase, attempts)
+    finally:
+        connection.execute("select pg_advisory_unlock(%s)", (lock_id,))
+
+
+def job_retry_loop():
+    while True:
+        try:
+            with closing(connect_database()) as connection:
+                process_migration_jobs(connection)
+        except Exception:
+            logging.exception("Migration worker failed")
+        threading.Event().wait(5)
+
+
+def provision_instance(node, instance_id, license_id, days):
+    """Confirm a reserved instance, reusing its ID when a node response is lost."""
+    with db_lock:
+        claim = db.execute(
+            """update instances set create_attempts=create_attempts+1,create_retry_at=now()+interval '120 seconds'
+               where id=%s and status='creating' and create_retry_at<=now() returning create_attempts""",
+            (instance_id,),
+        ).fetchone()
+    if not claim:
+        return None
+    attempts = claim[0]
+    try:
+        try:
+            _, result = node_request(node, "POST", "/v1/instances", {"instance_id": instance_id})
+        except (RuntimeError, OSError, ValueError):
+            _, result = node_request(node, "GET", f"/v1/instances/{instance_id}")
+        port = int(result["port"])
+        if not 1 <= port <= 65535 or not result.get("container_id"):
+            raise ValueError("Incomplete instance response")
+        with db_lock, db.transaction():
+            host = current_node_host(node)
+            address = f"{node_address_prefix(host)}:{port}" if host else result["address"]
+            expiry = (now_utc() + timedelta(days=days)).isoformat(timespec="seconds")
+            confirmed = db.execute(
+                """update instances set container_id=%s,port=%s,address=%s,public_host=%s,container_name=%s,
+                   expires_at=%s,status='active'
+                   where id=%s and status='creating' and create_attempts=%s""",
+                (result["container_id"], port, address, host, result.get("container_name"), expiry, instance_id, attempts),
+            )
+            if confirmed.rowcount != 1:
+                return None
+            db.execute("update licenses set status='used' where id=%s and status='creating'", (license_id,))
+        return AccessResult("开通成功", address, expiry)
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+        delay = min(300, 5 * 2 ** min(attempts, 6))
+        with db_lock:
+            db.execute(
+                """update instances set create_retry_at=now()+%s*interval '1 second'
+                   where id=%s and status='creating' and create_attempts=%s""",
+                (delay, instance_id, attempts),
+            )
+        logging.warning("Instance %s could not be confirmed on node %s after attempt %s", instance_id, node["id"], attempts)
+        return None
+
+
+def process_pending_creations():
+    with db_lock:
+        pending = db.execute(
+            """select i.id,i.license_id,i.node_id,l.days from instances i join licenses l on i.license_id=l.id
+               where i.status='creating' and l.status='creating' and i.create_retry_at<=now()
+               order by i.create_retry_at limit 12"""
+        ).fetchall()
+    if not pending:
+        return
+    nodes = {node["id"]: node for node in node_rows()}
+    for instance_id, license_id, node_id, days in pending:
+        node = nodes.get(node_id)
+        if node and node_is_reachable(node):
+            provision_instance(node, instance_id, license_id, days)
+        else:
+            with db_lock:
+                db.execute(
+                    """update instances set create_retry_at=now()+interval '30 seconds'
+                       where id=%s and status='creating' and create_retry_at<=now()""",
+                    (instance_id,),
+                )
+
+
+def provision_loop():
+    while True:
+        try:
+            process_pending_creations()
+        except Exception:
+            logging.exception("Instance creation worker failed")
+        threading.Event().wait(5)
+
+
+def page(mode="redeem", message="", csrf_token="", results=(), error=False, enrollment_error=None):
+    if mode != "admin":
+        node_options = ()
+        if mode == "redeem":
+            try:
+                node_options = redeem_node_options()
+            except Exception:
+                logging.exception("Could not render current redeem node options")
+        return customer_page(mode, message, results, error, node_options)
+
+    nodes = node_rows()
+    with db_lock:
+        licenses = db.execute(
+            """select l.id,l.code_prefix,l.days,l.kind,l.status,i.node_id,i.address,i.expires_at,i.traffic_rx,i.traffic_tx,i.id,
+                      coalesce(i.container_name,left(i.container_id,12))
+            from licenses l left join instances i on i.license_id=l.id
+            order by l.created_at desc,l.id limit 300"""
+        ).fetchall()
+        node_counts = dict(db.execute(
+            "select node_id,count(*) from instances where status in ('creating','active') group by node_id"
+        ).fetchall())
+        license_counts = dict(db.execute(
+            "select status,count(*) from licenses group by status"
+        ).fetchall())
+        migrations = db.execute("""select id,instance_id,source_node_id,node_id,phase,status,attempts,created_at
+            from jobs where job_type='migrate'
+            order by (status in ('pending','running','cleanup','needs_attention')) desc,created_at desc limit 50""").fetchall()
+    return admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error, migrations)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, message, *args):
+        if args and isinstance(args[0], str) and "/redeem-result/" in args[0]:
+            args = (re.sub(r"/redeem-result/\S*", "/redeem-result/[redacted]", args[0]), *args[1:])
+        super().log_message(message, *args)
+
+    def send_json(self, status, value):
+        raw = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def send_page(self, body, status=200, headers=None):
+        raw = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def token_from_cookie(self):
+        value = self.headers.get("Cookie", "")
+        for item in value.split(";"):
+            key, _, token = item.strip().partition("=")
+            if key == "cluster_session":
+                return token
+        return ""
+
+    def is_admin(self):
+        with session_lock:
+            return self.token_from_cookie() in sessions
+
+    def send_admin_page(self, message="", status=200, enrollment_error=None):
+        session = self.token_from_cookie()
+        with session_lock:
+            csrf_token = sessions.get(session, "")
+        if not csrf_token:
+            return self.send_page(page("login", "请先登录"), 403)
+        return self.send_page(page("admin", message, csrf_token, error=status >= 400, enrollment_error=enrollment_error), status)
+
+    def csrf_valid(self, form):
+        session = self.token_from_cookie()
+        with session_lock:
+            expected = sessions.get(session)
+        supplied = form.get("csrf_token", [""])[0]
+        return bool(expected and supplied and hmac.compare_digest(expected, supplied))
+
+    def client_ip(self):
+        peer = ipaddress.ip_address(self.client_address[0])
+        trusted = any(peer in network for network in TRUSTED_PROXY_NETWORKS)
+        if trusted:
+            forwarded = self.headers.get("X-Forwarded-For", "").split(",")
+            chain = []
+            try:
+                chain = [ipaddress.ip_address(value.strip()) for value in forwarded if value.strip()]
+            except ValueError:
+                chain = []
+            candidate = peer
+            for address in reversed(chain):
+                if not any(candidate in network for network in TRUSTED_PROXY_NETWORKS):
+                    break
+                candidate = address
+            return str(candidate)
+        return str(peer)
+
+    def read_form(self):
+        size = min(int(self.headers.get("Content-Length", "0")), 65536)
+        return parse_qs(self.rfile.read(size).decode(errors="replace"))
+
+    def do_GET(self):
+        if self.path == "/api/redeem-nodes":
+            try:
+                return self.send_json(200, {"nodes": redeem_node_options()})
+            except psycopg.Error:
+                logging.exception("Could not load public redeem node options")
+                return self.send_json(503, {"error": "node availability is temporarily unavailable"})
+        if self.path == "/admin/traffic":
+            if not self.is_admin():
+                return self.send_json(403, {"error": "authentication required"})
+            try:
+                with db_lock:
+                    rows = db.execute(
+                        """select id,traffic_rx,traffic_tx,traffic_upload_rate,traffic_download_rate
+                           from instances where status='active' and traffic_sampled_at > now() - interval '60 seconds'"""
+                    ).fetchall()
+            except psycopg.Error:
+                return self.send_json(503, {"error": "traffic samples unavailable"})
+            return self.send_json(200, {
+                instance_id: {"rx": rx, "tx": tx, "up": up, "down": down}
+                for instance_id, rx, tx, up, down in rows
+            })
+        if self.path == "/health":
+            try:
+                with db_lock:
+                    if db.execute("select 1").fetchone() != (1,):
+                        raise RuntimeError("database health query returned no result")
+            except Exception:
+                logging.exception("Controller health check failed")
+                try:
+                    reconnect_database()
+                    with db_lock:
+                        if db.execute("select 1").fetchone() != (1,):
+                            raise RuntimeError("database health query returned no result after reconnect")
+                except Exception:
+                    logging.exception("Controller could not restore the PostgreSQL connection")
+                    return self.send_json(503, {"status":"unavailable"})
+            return self.send_json(200, {"status":"ok"})
+        if self.path == "/node-agent.py":
+            try:
+                with open(os.path.join(os.path.dirname(__file__), "node_agent.py"), "rb") as agent:
+                    raw = agent.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/x-python; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            except OSError:
+                self.send_error(404)
+            return
+        if self.path == "/install-node.sh":
+            try:
+                with open(os.path.join(os.path.dirname(__file__), "install-node.sh"), "rb") as installer:
+                    raw = installer.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/x-shellscript; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            except OSError:
+                self.send_error(404)
+            return
+        if self.path.startswith("/redeem-result/"):
+            token = self.path.removeprefix("/redeem-result/")
+            saved_result = REDEEM_RESULTS.get(token)
+            if saved_result is None:
+                return self.send_page(page("redeem", "兑换结果已失效，可用原卡密重新查询", error=True), 404)
+            mode, results = saved_result
+            return self.send_page(page(mode, results=results))
+        if self.path == "/renew":
+            return self.send_page(page("renew"))
+        if self.path == "/admin":
+            if not self.is_admin():
+                return self.send_page(page("login"))
+            token = self.token_from_cookie()
+            notice = ADMIN_NOTICES.pop(token, "")
+            with session_lock:
+                csrf_token = sessions.get(token, "")
+            return self.send_page(page("admin", notice, csrf_token))
+        return self.send_page(page())
+
+    def do_POST(self):
+        if self.path == "/api/node-heartbeat":
+            supplied = self.headers.get("Authorization", "").removeprefix("Bearer ")
+            try:
+                data = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", "0")), 8192)) or b"{}")
+                if not isinstance(data, dict):
+                    raise ValueError("invalid heartbeat")
+                node_id = str(data.get("node_id", ""))
+                active = int(data.get("active_instances", 0))
+                if not 0 <= active <= 2147483647:
+                    raise ValueError("invalid instance count")
+                resources = [resource_percentage(data.get(field)) for field in ("cpu_usage", "memory_usage", "disk_usage")]
+                with db_lock:
+                    row = db.execute("select token_hash,enabled from nodes where id=%s", (node_id,)).fetchone()
+                    valid = row and row[1] and hmac.compare_digest(row[0], hashlib.sha256(supplied.encode()).hexdigest())
+                    if valid:
+                        db.execute(
+                            """update nodes set last_seen=%s,active_instances=%s,cpu_usage=coalesce(%s,cpu_usage),
+                               memory_usage=coalesce(%s,memory_usage),disk_usage=coalesce(%s,disk_usage) where id=%s""",
+                            (now_utc().isoformat(timespec="seconds"), active, *resources, node_id),
+                        )
+                if not valid:
+                    return self.send_json(403, {"error":"invalid node credentials"})
+                return self.send_json(200, {"ok":True})
+            except (ValueError, TypeError, json.JSONDecodeError):
+                return self.send_json(400, {"error":"invalid heartbeat"})
+        if self.path == "/api/node-enroll":
+            try:
+                data = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", "0")), 8192)) or b"{}")
+                code = str(data.get("code", ""))
+                node_id = str(data.get("node_id", ""))
+                if not code or not node_id:
+                    raise ValueError("missing enrollment fields")
+                api_url = data.get("api_url", "")
+                if not valid_node_api_url(api_url):
+                    raise ValueError("node API must use HTTPS or a private HTTP address")
+                secret = secrets.token_urlsafe(32)
+                now = now_utc()
+                previous_secret = NODE_SECRETS.get(node_id)
+                try:
+                    with db_lock, db.transaction():
+                        row = db.execute("update enrollment_tokens set used_at=%s where token_hash=%s and node_id=%s and used_at is null and expires_at>%s returning name,public_ip,capacity,bandwidth_mbps,port_min,port_max,client_cidrs,api_url", (now,hashlib.sha256(code.encode()).hexdigest(),node_id,now)).fetchone()
+                        if not row:
+                            retry = db.execute("select e.used_at,e.api_url,n.token_hash,n.public_ip,n.port_min,n.port_max from enrollment_tokens e join nodes n on n.id=e.node_id where e.token_hash=%s and e.node_id=%s", (hashlib.sha256(code.encode()).hexdigest(),node_id)).fetchone()
+                            stored_secret = NODE_SECRETS.get(node_id)
+                            if not retry or not stored_secret or retry[0] is None or (now - retry[0]).total_seconds() > 120 or retry[1] != api_url or not hmac.compare_digest(retry[2], hashlib.sha256(stored_secret.encode()).hexdigest()):
+                                self.send_json(403, {"error":"invalid or expired enrollment code"})
+                                return
+                            self.send_json(200, {"NODE_ID":node_id,"NODE_TOKEN":stored_secret,"NODE_PUBLIC_IP":retry[3],"NODE_PUBLIC_HOST":retry[3],"NODE_PORT_MIN":retry[4],"NODE_PORT_MAX":retry[5],"CONTROLLER_URL":PUBLIC_URL})
+                            return
+                        name, public_ip, capacity, bandwidth_mbps, port_min, port_max, client_cidrs, enrolled_api_url = row
+                        if enrolled_api_url and api_url != enrolled_api_url:
+                            raise ValueError("node API address does not match the enrollment command")
+                        now_text = now.isoformat(timespec="seconds")
+                        db.execute("insert into nodes(id,name,api_url,token_hash,public_ip,public_host,enabled,capacity,bandwidth_mbps,port_min,port_max,last_seen,active_instances,client_cidrs,created_at) values(%s,%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%s,0,%s::jsonb,%s) on conflict(id) do update set name=excluded.name,api_url=excluded.api_url,token_hash=excluded.token_hash,public_ip=excluded.public_ip,public_host=excluded.public_host,enabled=1,capacity=excluded.capacity,bandwidth_mbps=excluded.bandwidth_mbps,port_min=excluded.port_min,port_max=excluded.port_max,last_seen=excluded.last_seen,client_cidrs=excluded.client_cidrs,api_ok=false,api_checked_at=null", (node_id,name,api_url,hashlib.sha256(secret.encode()).hexdigest(),public_ip,public_ip,capacity,bandwidth_mbps,port_min,port_max,now_text,json.dumps(client_cidrs),now_text))
+                        NODE_SECRETS[node_id] = secret
+                        save_node_secrets()
+                except Exception:
+                    if previous_secret is None:
+                        NODE_SECRETS.pop(node_id, None)
+                    else:
+                        NODE_SECRETS[node_id] = previous_secret
+                    try:
+                        save_node_secrets()
+                    except OSError:
+                        logging.exception("Could not restore node credentials after registration failure")
+                    raise
+                return self.send_json(201, {"NODE_ID":node_id,"NODE_TOKEN":secret,"NODE_PUBLIC_IP":public_ip,"NODE_PUBLIC_HOST":public_ip,"NODE_PORT_MIN":port_min,"NODE_PORT_MAX":port_max,"CONTROLLER_URL":PUBLIC_URL})
+            except (ValueError, TypeError, json.JSONDecodeError) as error:
+                return self.send_json(400, {"error":str(error)})
+            except Exception:
+                logging.exception("Node enrollment failed")
+                return self.send_json(503, {"error":"node enrollment could not be saved"})
+        form = self.read_form()
+        if self.path == "/admin":
+            if not self.is_admin():
+                supplied = form.get("password", [""])[0]
+                login_status = admin_login_status(self.client_ip(), supplied)
+                if login_status == 429:
+                    return self.send_page(page("login", "登录尝试过于频繁，请稍后重试"), 429, {"Retry-After": str(LOGIN_WINDOW)})
+                if login_status == 403:
+                    return self.send_page(page("login", "密码不正确"), 403)
+                token = secrets.token_urlsafe(32)
+                csrf_token = secrets.token_urlsafe(32)
+                with session_lock:
+                    sessions[token] = csrf_token
+                return self.send_page("", 303, {"Location": "/admin", "Set-Cookie": f"cluster_session={token}; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin; Max-Age=28800"})
+            if not self.csrf_valid(form):
+                return self.send_admin_page("安全校验失败，请刷新页面后重试", 403)
+            action = form.get("action", [""])[0]
+            if action == "set_node_enabled":
+                node_id = form.get("node_id", [""])[0]
+                enabled = form.get("enabled", [""])[0]
+                if enabled not in ("0", "1"):
+                    return self.send_admin_page("节点状态参数无效", 400)
+                with db_lock:
+                    result = db.execute("update nodes set state=%s,enabled=%s where id=%s", ("online" if enabled == "1" else "disabled", int(enabled), node_id))
+                if result.rowcount != 1:
+                    return self.send_admin_page("未找到该节点", 404)
+                return self.redirect_admin(f"节点 {node_id} 已{'启用' if enabled == '1' else '停用'}")
+            if action == "set_node_state":
+                node_id = form.get("node_id", [""])[0]
+                state = form.get("state", [""])[0]
+                if state not in ("online", "draining", "maintenance", "offline", "disabled"):
+                    return self.send_admin_page("节点状态参数无效", 400)
+                with db_lock:
+                    result = db.execute("update nodes set state=%s,enabled=%s where id=%s", (state, 0 if state == "disabled" else 1, node_id))
+                if result.rowcount != 1:
+                    return self.send_admin_page("未找到该节点", 404)
+                return self.redirect_admin(f"节点 {node_id} 的调度状态已更新")
+            if action == "set_node_bandwidth":
+                node_id = form.get("node_id", [""])[0]
+                try:
+                    bandwidth_mbps = int(form.get("bandwidth_mbps", [""])[0])
+                except ValueError:
+                    return self.send_admin_page("带宽上限须填写 1 到 100000 Mbps 的整数", 400)
+                if not 1 <= bandwidth_mbps <= 100000:
+                    return self.send_admin_page("带宽上限须填写 1 到 100000 Mbps 的整数", 400)
+                with db_lock:
+                    updated = db.execute("update nodes set bandwidth_mbps=%s where id=%s", (bandwidth_mbps, node_id))
+                if not updated.rowcount:
+                    return self.send_admin_page("未找到该节点", 404)
+                return self.redirect_admin(f"节点 {node_id} 带宽上限已设置为 {bandwidth_mbps} Mbps")
+            if action == "set_node_host":
+                node_id = form.get("node_id", [""])[0]
+                try:
+                    host = normalize_public_host(form.get("public_host", [""])[0])
+                except ValueError as error:
+                    return self.send_admin_page(str(error), 400)
+                with db_lock, db.transaction():
+                    updated = db.execute("update nodes set public_host=%s where id=%s", (host, node_id))
+                    if updated.rowcount:
+                        db.execute(
+                            "update instances set public_host=%s,address=%s || ':' || port::text where node_id=%s and port is not null",
+                            (host, node_address_prefix(host), node_id),
+                        )
+                if not updated.rowcount:
+                    return self.send_admin_page("未找到该节点", 404)
+                return self.redirect_admin(f"节点 {node_id} 的客户连接地址已更新")
+            if action == "extend_instance":
+                license_id = form.get("license_id", [""])[0].strip()
+                try:
+                    days = int(form.get("days", [""])[0])
+                except ValueError:
+                    days = 0
+                if not 1 <= days <= 3650:
+                    return self.send_admin_page("请输入 1 到 3650 天的续期期限", 400)
+                try:
+                    address, _, days = extend_instance_by_id(license_id, days)
+                except ValueError as error:
+                    return self.send_admin_page(str(error), 409)
+                return self.redirect_admin(f"已为 {address} 续期 {days} 天")
+            if action == "migrate_instance":
+                try:
+                    job_id = enqueue_migration(*(form.get(field, [""])[0].strip()
+                                                 for field in ("license_id", "source_node_id", "target_node_id")))
+                except ValueError as error:
+                    return self.send_admin_page(str(error), 409)
+                return self.redirect_admin(f"迁移任务已提交（{job_id[:12]}）")
+            if action == "retry_migration":
+                job_id = form.get("job_id", [""])[0]
+                with db_lock:
+                    retried = db.execute("""update jobs set status='pending',attempts=0,next_attempt_at=now(),error_message=null
+                        where id=%s and job_type='migrate' and status='needs_attention'""", (job_id,))
+                if not retried.rowcount:
+                    return self.send_admin_page("没有可重试的迁移任务", 409)
+                return self.redirect_admin("迁移任务已重新排队")
+            if action == "revoke_license":
+                license_id = form.get("license_id", [""])[0]
+                with db_lock:
+                    result = db.execute("update licenses set status='revoked' where id=%s and status='new'", (license_id,))
+                if result.rowcount != 1:
+                    return self.send_admin_page("卡密不存在或已使用，不能撤销", 409)
+                return self.redirect_admin("未使用卡密已撤销")
+            if action == "revoke_instance":
+                try:
+                    revoke_instance(form.get("license_id", [""])[0].strip())
+                except ValueError as error:
+                    return self.send_admin_page(str(error), 409)
+                return self.redirect_admin("雷达实例已删除，卡密已撤销")
+            if action == "revoke_selected":
+                license_ids = list(dict.fromkeys(form.get("license_ids", [])))
+                if not 1 <= len(license_ids) <= 300:
+                    return self.send_admin_page("请选择本页要撤销的卡密", 400)
+                with db_lock:
+                    removed = db.execute(
+                        "update licenses set status='revoked' where status='new' and id=any(%s)", (license_ids,),
+                    ).rowcount
+                return self.redirect_admin(f"已撤销 {removed} 张未使用卡密，跳过 {len(license_ids) - removed} 张")
+            if action == "enroll":
+                fields = {
+                    "node_id": "", "name": "", "public_ip": "", "api_url": "",
+                    "capacity": "100", "bandwidth_mbps": "100", "port_min": "9000", "port_max": "25000", "client_cidrs": "",
+                }
+                values = {field: form.get(field, [default])[0].strip() for field, default in fields.items()}
+                node_id, name, public_ip, api_url = (values[field] for field in ("node_id", "name", "public_ip", "api_url"))
+                field = "node_id"
+                try:
+                    if not node_id or not node_id.isascii() or not all(c.isalnum() or c in "-_" for c in node_id):
+                        raise ValueError("节点 ID 只能使用字母、数字、短横线和下划线")
+                    field = "name"
+                    if not name:
+                        raise ValueError("请填写节点名称")
+                    field = "public_ip"
+                    public_ip = normalize_public_host(public_ip)
+                    field = "api_url"
+                    if not valid_node_api_url(api_url):
+                        raise ValueError("控制 API 地址需包含协议。私网可用 HTTP（如 http://10.8.0.2:8081），公网需使用 HTTPS")
+                    field = "capacity"
+                    capacity = max(1, min(10000, int(values[field])))
+                    field = "bandwidth_mbps"
+                    bandwidth_mbps = int(values[field])
+                    if not 1 <= bandwidth_mbps <= 100000:
+                        raise ValueError("带宽容量须填写 1 到 100000 Mbps")
+                    field = "port_min"
+                    port_min = int(values[field])
+                    if not 9000 <= port_min <= 25000:
+                        raise ValueError
+                    field = "port_max"
+                    port_max = int(values[field])
+                    if not port_min <= port_max <= 25000:
+                        raise ValueError
+                    field = "client_cidrs"
+                    client_cidrs = [item.strip() for item in values[field].split(",") if item.strip()]
+                    for cidr in client_cidrs:
+                        ipaddress.ip_network(cidr, strict=False)
+                except ValueError as error:
+                    message = {
+                        "capacity": "实例容量须填写整数",
+                        "bandwidth_mbps": "带宽容量须填写 1 到 100000 Mbps 的整数",
+                        "port_min": "端口起点须填写 9000 至 25000 之间的整数",
+                        "port_max": "端口终点须填写起点至 25000 之间的整数",
+                        "client_cidrs": "请填写有效的 IP 或 CIDR，多个网段用逗号分隔",
+                    }.get(field, str(error))
+                    return self.send_admin_page(status=400, enrollment_error=(values, field, message))
+                enrollment = secrets.token_urlsafe(32)
+                expiry = now_utc() + timedelta(minutes=15)
+                with db_lock:
+                    db.execute("insert into enrollment_tokens(token_hash,node_id,name,public_ip,api_url,capacity,bandwidth_mbps,port_min,port_max,client_cidrs,expires_at) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s)",(hashlib.sha256(enrollment.encode()).hexdigest(),node_id,name,public_ip,api_url,capacity,bandwidth_mbps,port_min,port_max,json.dumps(client_cidrs),expiry))
+                args = [PUBLIC_URL, enrollment, node_id, name, public_ip, api_url]
+                command = f"curl -fsSL {shlex.quote(PUBLIC_URL + '/install-node.sh')} | sudo bash -s -- " + " ".join(shlex.quote(value) for value in args)
+                return self.redirect_admin("请在目标节点运行此命令（15 分钟有效，一次性）\n"+command)
+            if action == "add_node":
+                node_id = form.get("node_id", [""])[0]
+                name = form.get("name", [""])[0]
+                api_url = form.get("api_url", [""])[0]
+                secret = form.get("token", [""])[0]
+                public_ip = form.get("public_ip", [""])[0]
+                try:
+                    public_ip = normalize_public_host(public_ip)
+                    capacity = max(1, min(10000, int(form.get("capacity", ["100"])[0])))
+                    bandwidth_mbps = int(form.get("bandwidth_mbps", ["100"])[0])
+                    port_min = int(form.get("port_min", ["9000"])[0])
+                    port_max = int(form.get("port_max", ["25000"])[0])
+                    if not 1 <= bandwidth_mbps <= 100000 or not valid_node_api_url(api_url) or not (9000 <= port_min <= port_max <= 25000):
+                        raise ValueError
+                    node = {"id": node_id, "api_url": api_url}
+                    previous_secret = NODE_SECRETS.get(node_id)
+                    NODE_SECRETS[node_id] = secret
+                    save_node_secrets()
+                    _, health = node_request(node, "GET", "/v1/health")
+                    if health.get("node_id") != node_id:
+                        raise RuntimeError("Node ID mismatch")
+                    with db_lock:
+                        checked_at = now_utc().isoformat(timespec="seconds")
+                        active_instances = max(0, int(health.get("active_instances", 0)))
+                        db.execute("insert into nodes(id,name,api_url,token_hash,public_ip,public_host,enabled,capacity,bandwidth_mbps,port_min,port_max,last_seen,active_instances,client_cidrs,api_ok,api_checked_at,created_at) values(%s,%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%s,%s,'[]'::jsonb,true,%s,%s) on conflict(id) do update set name=excluded.name,api_url=excluded.api_url,token_hash=excluded.token_hash,public_ip=excluded.public_ip,public_host=excluded.public_host,enabled=1,capacity=excluded.capacity,bandwidth_mbps=excluded.bandwidth_mbps,port_min=excluded.port_min,port_max=excluded.port_max,last_seen=excluded.last_seen,active_instances=excluded.active_instances,api_ok=true,api_checked_at=excluded.api_checked_at", (node_id,name,api_url,hashlib.sha256(secret.encode()).hexdigest(),public_ip,public_ip,capacity,bandwidth_mbps,port_min,port_max,checked_at,active_instances,checked_at,checked_at))
+                    return self.redirect_admin(f"节点 {name} 登记成功")
+                except (ValueError, RuntimeError, OSError, urllib.error.URLError) as error:
+                    if 'previous_secret' in locals() and previous_secret is not None:
+                        NODE_SECRETS[node_id] = previous_secret
+                    else:
+                        NODE_SECRETS.pop(node_id, None)
+                    save_node_secrets()
+                    return self.send_admin_page(f"节点登记失败：{error}")
+            if action == "generate":
+                try:
+                    count = max(1, min(100, int(form.get("count", ["1"])[0])))
+                    days = max(1, min(3650, int(form.get("days", ["30"])[0])))
+                    kind = form.get("kind", ["activation"])[0]
+                    if kind not in ("activation", "renewal"):
+                        raise ValueError
+                except ValueError:
+                    return self.send_admin_page("请填写有效的卡密用途、数量和天数", 400)
+                issued = [(secrets.token_hex(16), secrets.token_urlsafe(18)) for _ in range(count)]
+                created_at = now_utc().isoformat(timespec="seconds")
+                with db_lock, db.transaction(), db.cursor() as cursor:
+                    cursor.executemany(
+                        "insert into licenses(id,code_hash,code_prefix,days,kind,status,created_at) values(%s,%s,%s,%s,%s,'new',%s)",
+                        [(license_id, license_digest(raw), license_prefix(raw), days, kind, created_at)
+                         for license_id, raw in issued],
+                    )
+                return self.redirect_admin(f"卡密已生成（{count} 张，每张仅展示一次）\n" + "\n".join(raw for _, raw in issued))
+            return self.send_admin_page()
+
+        if self.path in ("/logout", "/admin/logout"):
+            token = self.token_from_cookie()
+            if not self.csrf_valid(form):
+                return self.send_admin_page("安全校验失败，请刷新页面后重试", 403)
+            with session_lock:
+                sessions.pop(token, None)
+            return self.send_page("", 303, {"Location": "/admin", "Set-Cookie": f"cluster_session=; Max-Age=0; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin"})
+
+        if self.path in ("/renew", "/admin/renew"):
+            admin_renewal = self.path == "/admin/renew"
+            if admin_renewal and not self.csrf_valid(form):
+                return self.send_admin_page("安全校验失败，请刷新页面后重试", 403)
+            activation_code = form.get("activation_code", [""])[0].strip()
+            renewal_code = form.get("renewal_code", [""])[0].strip()
+            try:
+                if admin_renewal:
+                    days = int(form.get("days", ["0"])[0])
+                    if not 1 <= days <= 3650:
+                        raise ValueError("请输入 1 到 3650 天的续期期限")
+                    address, expiry, days = extend_instance_by_id(form.get("license_id", [""])[0], days)
+                else:
+                    address, expiry, days = extend_instance(activation_code, None, renewal_code)
+                if admin_renewal:
+                    return self.redirect_admin(f"已为 {address} 续期 {days} 天")
+                return self.redirect_result("renew", [AccessResult("续期成功", address, expiry)])
+            except ValueError as error:
+                if admin_renewal:
+                    return self.send_admin_page(str(error), 400)
+                return self.send_page(page("renew", str(error), error=True), 400)
+
+        if self.path == "/redeem":
+            output = []
+            requested_node_id = form.get("node_id", [""])[0].strip()
+            for code in dict.fromkeys(line.strip() for line in form.get("codes", [""])[0].splitlines() if line.strip()):
+                instance = None
+                with db_lock:
+                    license_row = find_license(code, "activation")
+                    if not license_row:
+                        output.append(AccessResult("开通卡密无效"))
+                        continue
+                    license_id, days, state = license_row
+                    if state != "new":
+                        if state == "used":
+                            record = db.execute("select address,expires_at from instances where license_id=%s and status='active' order by created_at desc limit 1", (license_id,)).fetchone()
+                            if record:
+                                address, expires_at = record
+                                output.append(AccessResult("已开通", address, expires_at))
+                            else:
+                                output.append(AccessResult("卡密已使用，当前没有可用实例"))
+                            continue
+                        if state != "creating":
+                            output.append(AccessResult(f"卡密{LICENSE_STATUS.get(state, '状态异常')}"))
+                            continue
+                        instance = db.execute("select id,node_id from instances where license_id=%s and status='creating' order by created_at desc limit 1", (license_id,)).fetchone()
+                        if not instance:
+                            # Recover orphaned pre-reservation rows from older controller builds.
+                            db.execute("update licenses set status='new' where id=%s and status='creating'", (license_id,))
+                            state = "new"
+                try:
+                    if instance:
+                        instance_id, node_id = instance
+                        node = next((item for item in node_rows() if item["id"] == node_id), None)
+                        if not node:
+                            output.append(AccessResult("原节点记录不存在，请联系管理员"))
+                            continue
+                    else:
+                        node = choose_node(self.client_ip(), requested_node_id) if requested_node_id else choose_node(self.client_ip())
+                        instance_id = secrets.token_hex(16)
+                        created = now_utc()
+                        expiry = (created + timedelta(days=days)).isoformat(timespec="seconds")
+                        with db_lock, db.transaction():
+                            if not locked_node_capacity(db, node["id"]):
+                                if requested_node_id:
+                                    raise SelectedNodeUnavailable("所选节点暂不可用或容量已满")
+                                raise RuntimeError("Selected node has no free capacity")
+                            claimed = db.execute("update licenses set status='creating' where id=%s and kind='activation' and status='new'", (license_id,))
+                            if claimed.rowcount != 1:
+                                output.append(AccessResult("卡密正在处理中，请稍后查询"))
+                                continue
+                            db.execute("insert into instances(id,license_id,node_id,status,expires_at,created_at) values(%s,%s,%s,'creating',%s,%s)", (instance_id,license_id,node["id"],expiry,created.isoformat(timespec="seconds")))
+                    result = provision_instance(node, instance_id, license_id, days)
+                    output.append(result or AccessResult("开通处理中，请稍后用同一卡密查询"))
+                except SelectedNodeUnavailable as error:
+                    output.append(AccessResult(str(error) + "，请刷新后重试"))
+                except (RuntimeError, OSError, urllib.error.URLError, KeyError):
+                    logging.exception("Cluster redemption could not be confirmed")
+                    output.append(AccessResult("状态待确认，请稍后用同一卡密重试"))
+            if not output:
+                return self.send_page(page("redeem", "请输入开通卡密", error=True), 400)
+            return self.redirect_result("redeem", output)
+        self.send_page("Not found", 404)
+
+    def redirect_result(self, mode, results):
+        token = secrets.token_urlsafe(24)
+        REDEEM_RESULTS[token] = (mode, results)
+        self.send_response(303)
+        self.send_header("Location", f"/redeem-result/{token}")
+        self.end_headers()
+
+    def redirect_admin(self, message):
+        token = self.token_from_cookie()
+        if not token:
+            token = secrets.token_urlsafe(32)
+            csrf_token = secrets.token_urlsafe(32)
+            with session_lock:
+                sessions[token] = csrf_token
+        ADMIN_NOTICES[token] = message
+        self.send_response(303)
+        self.send_header("Location", "/admin")
+        self.send_header("Set-Cookie", f"cluster_session={token}; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin; Max-Age=28800")
+        self.end_headers()
+
+
+if __name__ == "__main__":
+    threading.Thread(target=expire_instances, daemon=True).start()
+    threading.Thread(target=node_probe_loop, daemon=True).start()
+    threading.Thread(target=traffic_loop, daemon=True).start()
+    threading.Thread(target=job_retry_loop, daemon=True).start()
+    threading.Thread(target=provision_loop, daemon=True).start()
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

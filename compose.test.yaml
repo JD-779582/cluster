@@ -1,0 +1,81 @@
+name: nexoradar-cluster-test
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: nexoradar_test
+      POSTGRES_USER: nexoradar_test
+      POSTGRES_PASSWORD: local-test-only-password
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexoradar_test -d nexoradar_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  controller-tests:
+    build:
+      context: .
+      dockerfile: controller.Dockerfile
+    environment:
+      ADMIN_PASSWORD: local-test-only-admin-password
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: nexoradar_test
+      PGUSER: nexoradar_test
+      PGPASSWORD: local-test-only-password
+      LICENSE_HASH_KEY: local-isolated-test-license-hash-key-32-characters
+      BACKUP_ENCRYPTION_KEY: local-isolated-test-backup-key-32-characters
+      NODE_SECRETS_FILE: /tmp/node-secrets.json
+      NEXORADAR_PG_INTEGRATION: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - python
+      - -m
+      - unittest
+      - discover
+      - -s
+      - /app/tests
+      - -v
+
+  cluster-e2e:
+    profiles: ["docker-e2e"]
+    build:
+      context: .
+      dockerfile: controller.Dockerfile
+    environment:
+      ADMIN_PASSWORD: local-test-only-admin-password
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: nexoradar_test
+      PGUSER: nexoradar_test
+      PGPASSWORD: local-test-only-password
+      LICENSE_HASH_KEY: local-isolated-test-license-hash-key-32-characters
+      BACKUP_ENCRYPTION_KEY: local-isolated-test-backup-key-32-characters
+      NODE_SECRETS_FILE: /tmp/node-secrets.json
+      NODE_ID: cluster-e2e-test-node
+      NODE_TOKEN: local-test-only-node-token
+      NODE_PUBLIC_IP: 127.0.0.1
+      NODE_PORT_MIN: "24000"
+      NODE_PORT_MAX: "25000"
+      RADAR_IMAGE: nexoradar:latest
+      NEXORADAR_CLUSTER_E2E: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - python
+      - -m
+      - unittest
+      - discover
+      - -s
+      - /app/tests
+      - -p
+      - test_cluster_e2e.py
+      - -v

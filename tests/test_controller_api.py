@@ -1,0 +1,894 @@
+import hashlib
+import copy
+import importlib.util
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import types
+import unittest
+import unittest.mock
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+os.environ.setdefault("LICENSE_HASH_KEY", "unit-test-license-hash-key-at-least-thirty-two")
+from card_codes import digest as card_digest
+
+
+CLUSTER_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(CLUSTER_DIR))
+
+
+class FakeResult:
+    def __init__(self, row=None, rowcount=1, rows=None):
+        self.row = row
+        self.rowcount = rowcount
+        self.rows = rows or []
+
+    def fetchone(self):
+        return self.row
+
+    def fetchall(self):
+        return self.rows
+
+
+class FakeTransaction:
+    STATE_FIELDS = (
+        "enrollment_used", "token_hash", "enabled", "active_instances", "api_ok",
+        "api_checked_at", "state_updates", "licenses", "license_ids", "instances",
+    )
+
+    def __init__(self, database):
+        self.database = database
+        self.snapshot = None
+
+    def __enter__(self):
+        self.snapshot = {field:copy.deepcopy(getattr(self.database, field)) for field in self.STATE_FIELDS}
+        return self
+
+    def __exit__(self, error_type, error, traceback):
+        if error_type:
+            for field, value in self.snapshot.items():
+                setattr(self.database, field, value)
+        return False
+
+
+class FakeDatabase:
+    def __init__(self):
+        self.enrollment_hash = ""
+        self.enrollment_node = ""
+        self.enrollment_api_url = "https://node.example.test"
+        self.enrollment_bandwidth_mbps = 100
+        self.enrollment_insert_params = None
+        self.node_insert_params = None
+        self.statements = []
+        self.enrollment_used_at = None
+        self.enrollment_used = False
+        self.token_hash = ""
+        self.enabled = 1
+        self.active_instances = 0
+        self.api_ok = False
+        self.api_checked_at = None
+        self.expired_rows = []
+        self.host_update = None
+        self.state_updates = []
+        self.node_bandwidth_update = None
+        self.licenses = {}
+        self.license_ids = {}
+        self.active_instances = {}
+        self.instances = {}
+        self.sched_instance_counts = []
+        self.sched_migration_counts = []
+        self.node_traffic_rows = []
+        self.transaction_count = 0
+        self.connection_context_exits = 0
+
+    def cursor(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def transaction(self):
+        self.transaction_count += 1
+        return FakeTransaction(self)
+
+    def __exit__(self, *_):
+        self.connection_context_exits += 1
+        return False
+
+    def execute(self, query, params=None):
+        self.statements.append(query)
+        if query == "select 1":
+            return FakeResult((1,))
+        if query.startswith("update enrollment_tokens"):
+            now, supplied_hash, node_id, _ = params
+            if supplied_hash != self.enrollment_hash or node_id != self.enrollment_node or self.enrollment_used:
+                return FakeResult()
+            self.enrollment_used = True
+            self.enrollment_used_at = now
+            return FakeResult(("Node A", "203.0.113.10", 20, self.enrollment_bandwidth_mbps, 9000, 25000, [], self.enrollment_api_url))
+        if query.startswith("select e.used_at,e.api_url,n.token_hash,n.public_ip,n.port_min,n.port_max"):
+            if not self.enrollment_used:
+                return FakeResult()
+            return FakeResult((self.enrollment_used_at,self.enrollment_api_url,self.token_hash,"203.0.113.10",9000,25000))
+        if query.startswith("insert into nodes"):
+            self.token_hash = params[3]
+            self.node_insert_params = params
+            return FakeResult()
+        if query.startswith("insert into enrollment_tokens"):
+            self.enrollment_insert_params = params
+            self.enrollment_hash, self.enrollment_node = params[:2]
+            self.enrollment_api_url = params[4]
+            self.enrollment_bandwidth_mbps = params[6]
+            return FakeResult()
+        if query.startswith("select token_hash,enabled from nodes"):
+            return FakeResult((self.token_hash, self.enabled) if self.token_hash else None)
+        if query.startswith("select id,api_url,capacity,active_instances"):
+            stamp = "9999-12-31T00:00:00+00:00"
+            return FakeResult((params[0], "http://127.0.0.1:8081", 100, 0, 1, "online", stamp, True, stamp))
+        if query.startswith(("select count(*) from instances", "select count(*) from jobs")):
+            return FakeResult((0,))
+        if query.startswith("select node_id,count(*) from instances where status in"):
+            return FakeResult(rows=self.sched_instance_counts)
+        if query.startswith("select node_id,count(*) from jobs where job_type='migrate'"):
+            return FakeResult(rows=self.sched_migration_counts)
+        if query.startswith("select node_id,sum(traffic_upload_rate)"):
+            return FakeResult(rows=self.node_traffic_rows)
+        if query.startswith("update nodes set last_seen"):
+            self.active_instances = params[1]
+            return FakeResult()
+        if query.startswith("update nodes set api_ok"):
+            self.api_ok, self.api_checked_at, self.active_instances = params[:3]
+            return FakeResult()
+        if query.startswith("select id,license_id,node_id from instances"):
+            return FakeResult(rows=self.expired_rows)
+        if query.startswith("select node_id from instances where id="):
+            return FakeResult(next(((row[2],) for row in self.expired_rows if row[0] == params[0]), None))
+        if query.startswith("update nodes set public_host"):
+            self.host_update = params
+            return FakeResult()
+        if query.startswith("update nodes set bandwidth_mbps"):
+            self.node_bandwidth_update = params
+            return FakeResult(rowcount=1)
+        if query.startswith("update instances set public_host=") and "where node_id" in query:
+            self.state_updates.append((query, params))
+            return FakeResult()
+        if query.startswith("update instances set status='expired'") or query.startswith("update licenses set status='expired'"):
+            self.state_updates.append((query, params))
+            return FakeResult()
+        if query.startswith("select id,days,status from licenses where code_hash="):
+            raw = next((code for code in self.licenses if card_digest(code) == params[0]), None)
+            return FakeResult((self.license_ids.setdefault(raw, raw), *self.licenses[raw]) if raw is not None else None)
+        if query.startswith("select days,status from licenses"):
+            return FakeResult(self.licenses.get(params[0]))
+        if query.startswith("update licenses set status='creating'"):
+            code = params[0]
+            license_row = self.licenses.get(code)
+            if not license_row or license_row[1] != "new":
+                return FakeResult(rowcount=0)
+            self.licenses[code] = (license_row[0], "creating")
+            return FakeResult(rowcount=1)
+        if query.startswith("insert into instances"):
+            instance_id, license_id, node_id, expires_at, created_at = params
+            code = next((raw for raw, value in self.license_ids.items() if value == license_id), license_id)
+            self.instances[code] = {"id":instance_id,"node_id":node_id,"status":"creating","expires_at":expires_at,"created_at":created_at}
+            return FakeResult()
+        if query.startswith("update instances set create_attempts="):
+            instance = next(row for row in self.instances.values() if row["id"] == params[0])
+            return FakeResult((1,)) if instance["status"] == "creating" else FakeResult()
+        if query.startswith("update instances set container_id="):
+            container_id, port, address, host, container_name, expiry, instance_id, attempts = params
+            instance = next(row for row in self.instances.values() if row["id"] == instance_id)
+            instance.update(container_id=container_id,port=port,address=address,status="active",public_host=host,expires_at=expiry)
+            return FakeResult((instance["expires_at"],), rowcount=1)
+        if query.startswith("update licenses set status='used'"):
+            code = params[0]
+            self.licenses[code] = (self.licenses[code][0], "used")
+            return FakeResult(rowcount=1)
+        if query.startswith("select address,expires_at from instances"):
+            return FakeResult(self.active_instances.get(params[0]))
+        if query.startswith("update licenses set status='revoked'"):
+            code = params[0]
+            license_row = self.licenses.get(code)
+            if not license_row or license_row[1] != "new":
+                return FakeResult(rowcount=0)
+            self.licenses[code] = (license_row[0], "revoked")
+            return FakeResult(rowcount=1)
+        return FakeResult()
+
+
+class HandlerHarness:
+    pass
+
+
+class ControllerApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.original_environment = {
+            name:os.environ.get(name)
+            for name in ("ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "NODE_SECRETS_FILE", "DATABASE_URL", "LICENSE_HASH_KEY")
+        }
+        cls.tempdir = tempfile.TemporaryDirectory()
+        os.environ["ADMIN_PASSWORD"] = "test-only"
+        os.environ["LICENSE_HASH_KEY"] = "test-only-card-hash-key-with-at-least-32-characters"
+        os.environ.pop("ADMIN_PASSWORD_HASH", None)
+        os.environ["NODE_SECRETS_FILE"] = str(Path(cls.tempdir.name) / "node-secrets.json")
+        os.environ["DATABASE_URL"] = "postgresql://test"
+        fake_psycopg = types.ModuleType("psycopg")
+        fake_psycopg.connect = lambda *args, **kwargs: FakeDatabase()
+        sys.modules["psycopg"] = fake_psycopg
+        spec = importlib.util.spec_from_file_location("cluster_controller_tested", CLUSTER_DIR / "controller.py")
+        cls.controller = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = cls.controller
+        spec.loader.exec_module(cls.controller)
+        cls.initial_database = cls.controller.db
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tempdir.cleanup()
+        sys.modules.pop("psycopg", None)
+        sys.modules.pop("cluster_controller_tested", None)
+        for name, value in cls.original_environment.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+    def make_request(self, path, data, authorization=""):
+        harness = HandlerHarness()
+        harness.path = path
+        raw = json.dumps(data).encode()
+        harness.rfile = io.BytesIO(raw)
+        harness.headers = {"Content-Length": str(len(raw)), "Authorization": authorization}
+        harness.response = None
+        harness.send_json = lambda status, body: setattr(harness, "response", (status, body))
+        return harness
+
+    def make_admin_form(self, values):
+        app = self.controller
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/admin"
+        raw = "&".join(f"{key}={value}" for key, value in values.items()).encode()
+        request.rfile = io.BytesIO(raw)
+        request.headers = {"Content-Length": str(len(raw))}
+        request.is_admin = lambda: True
+        request.redirect_admin = lambda message: setattr(request, "redirected", message)
+        request.send_page = lambda body, status=200: setattr(request, "response", (status, body))
+        return request
+
+    def make_health_request(self):
+        request = self.controller.Handler.__new__(self.controller.Handler)
+        request.path = "/health"
+        request.response_headers = {}
+        request.send_response = lambda status: setattr(request, "status", status)
+        request.send_header = lambda key, value: request.response_headers.__setitem__(key, value)
+        request.end_headers = lambda: None
+        request.wfile = io.BytesIO()
+        return request
+
+    def test_enrollment_code_is_consumed_once_and_token_is_saved(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.NODE_SECRETS.clear()
+        code = "short-lived-code"
+        app.db.enrollment_hash = hashlib.sha256(code.encode()).hexdigest()
+        app.db.enrollment_node = "radar-a"
+        request_data = {"code": code, "node_id": "radar-a", "api_url": "https://node.example.test"}
+
+        first = self.make_request("/api/node-enroll", request_data)
+        app.Handler.do_POST(first)
+        self.assertEqual(first.response[0], 201)
+        token = first.response[1]["NODE_TOKEN"]
+        self.assertEqual(app.db.token_hash, hashlib.sha256(token.encode()).hexdigest())
+        self.assertEqual(app.NODE_SECRETS["radar-a"], token)
+        self.assertEqual(app.db.transaction_count, 1)
+        self.assertEqual(app.db.node_insert_params[7], 100)
+
+        second = self.make_request("/api/node-enroll", request_data)
+        app.Handler.do_POST(second)
+        self.assertEqual(second.response[0], 200)
+        self.assertEqual(second.response[1]["NODE_TOKEN"], token)
+
+        wrong_api = self.make_request("/api/node-enroll", {**request_data,"api_url":"https://attacker.example"})
+        app.Handler.do_POST(wrong_api)
+        self.assertEqual(wrong_api.response[0], 403)
+
+    def test_consumed_enrollment_code_cannot_retrieve_token_after_retry_window(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        code = "retry-window-code"
+        app.db.enrollment_hash = hashlib.sha256(code.encode()).hexdigest()
+        app.db.enrollment_node = "radar-a"
+        app.NODE_SECRETS["radar-a"] = "already-issued-token"
+        app.db.token_hash = hashlib.sha256(app.NODE_SECRETS["radar-a"].encode()).hexdigest()
+        app.db.enrollment_used = True
+        app.db.enrollment_used_at = app.now_utc() - app.timedelta(seconds=121)
+        request = self.make_request("/api/node-enroll", {"code":code,"node_id":"radar-a","api_url":app.db.enrollment_api_url})
+
+        try:
+            app.Handler.do_POST(request)
+            self.assertEqual(request.response[0], 403)
+        finally:
+            app.NODE_SECRETS.pop("radar-a", None)
+
+    def test_invalid_node_api_url_does_not_consume_enrollment_code(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        code = "code-survives-invalid-url"
+        app.db.enrollment_hash = hashlib.sha256(code.encode()).hexdigest()
+        app.db.enrollment_node = "radar-a"
+        request = self.make_request("/api/node-enroll", {"code":code,"node_id":"radar-a","api_url":"file:///etc/passwd"})
+        app.Handler.do_POST(request)
+        self.assertEqual(request.response[0], 400)
+        self.assertFalse(app.db.enrollment_used)
+
+    def test_enrollment_code_is_bound_to_its_registered_api_address(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        code = "api-address-bound-code"
+        app.db.enrollment_hash = hashlib.sha256(code.encode()).hexdigest()
+        app.db.enrollment_node = "radar-a"
+        request = self.make_request("/api/node-enroll", {"code":code,"node_id":"radar-a","api_url":"https://attacker.example"})
+
+        app.Handler.do_POST(request)
+
+        self.assertEqual(request.response[0], 400)
+        self.assertFalse(app.db.enrollment_used)
+        self.assertEqual(app.db.token_hash, "")
+        self.assertNotIn("radar-a", app.NODE_SECRETS)
+
+    def test_controller_health_endpoint_checks_database_connection(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        request = self.make_health_request()
+
+        app.Handler.do_GET(request)
+
+        self.assertEqual(request.status, 200)
+        self.assertEqual(json.loads(request.wfile.getvalue()), {"status":"ok"})
+
+        with unittest.mock.patch.object(app.db, "execute", side_effect=OSError("database unavailable")), unittest.mock.patch.object(app, "reconnect_database", side_effect=OSError("database still unavailable")):
+            failed_request = self.make_health_request()
+            with self.assertLogs(level="ERROR"):
+                app.Handler.do_GET(failed_request)
+
+        self.assertEqual(failed_request.status, 503)
+        self.assertEqual(json.loads(failed_request.wfile.getvalue()), {"status":"unavailable"})
+
+    def test_controller_health_endpoint_recovers_after_database_reconnect(self):
+        app = self.controller
+        old_database = FakeDatabase()
+        app.db = old_database
+        with unittest.mock.patch.object(old_database, "execute", side_effect=OSError("stale connection")):
+            with unittest.mock.patch.object(app, "reconnect_database", side_effect=lambda: setattr(app, "db", FakeDatabase())) as reconnect:
+                request = self.make_health_request()
+                with self.assertLogs(level="ERROR"):
+                    app.Handler.do_GET(request)
+
+        reconnect.assert_called_once()
+        self.assertEqual(request.status, 200)
+        self.assertEqual(json.loads(request.wfile.getvalue()), {"status":"ok"})
+
+    def test_node_api_url_requires_tls_or_private_http_target(self):
+        app = self.controller
+        self.assertTrue(app.valid_node_api_url("https://node.example.test:8443"))
+        self.assertTrue(app.valid_node_api_url("http://10.8.0.2:8081"))
+        self.assertTrue(app.valid_node_api_url("http://[fd00::2]:8081"))
+        self.assertFalse(app.valid_node_api_url("http://203.0.113.8:8081"))
+        self.assertFalse(app.valid_node_api_url("http://public.example.test:8081"))
+
+    def test_node_request_rejects_legacy_public_http_url_before_sending_token(self):
+        app = self.controller
+        node = {"id":"legacy-node", "api_url":"http://203.0.113.9:8081"}
+        with unittest.mock.patch.object(app.urllib.request, "urlopen") as urlopen:
+            with self.assertRaises(RuntimeError):
+                app.node_request(node, "GET", "/v1/health")
+        urlopen.assert_not_called()
+
+    def test_heartbeat_requires_token_and_updates_instance_count(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        token = "node-secret"
+        app.db.token_hash = hashlib.sha256(token.encode()).hexdigest()
+        request = self.make_request("/api/node-heartbeat", {"node_id": "radar-a", "active_instances": 7}, "Bearer " + token)
+        app.Handler.do_POST(request)
+        self.assertEqual(request.response[0], 200)
+        self.assertEqual(app.db.active_instances, 7)
+        denied = self.make_request("/api/node-heartbeat", {"node_id": "radar-a", "active_instances": 2}, "Bearer wrong")
+        app.Handler.do_POST(denied)
+        self.assertEqual(denied.response[0], 403)
+        self.assertEqual(app.db.active_instances, 7)
+
+    def test_node_api_probe_marks_node_schedulable_and_syncs_capacity(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        secret = "probe-token"
+        app.NODE_SECRETS["radar-probe"] = secret
+        node = {"id": "radar-probe", "api_url": "http://10.8.0.2:8081", "token_hash": hashlib.sha256(secret.encode()).hexdigest(), "active_instances": 0}
+        health = {"node_id": "radar-probe", "active_instances": 6}
+        with unittest.mock.patch.object(app, "node_request", return_value=(200, health)):
+            app.probe_node(node)
+        self.assertTrue(app.db.api_ok)
+        self.assertEqual(app.db.active_instances, 6)
+        self.assertIsNotNone(app.db.api_checked_at)
+
+    def test_node_api_probe_failure_marks_node_unavailable(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.db.api_ok = True
+        secret = "probe-token"
+        app.NODE_SECRETS["radar-probe"] = secret
+        node = {"id": "radar-probe", "api_url": "http://10.8.0.2:8081", "token_hash": hashlib.sha256(secret.encode()).hexdigest(), "active_instances": 2}
+        with unittest.mock.patch.object(app, "node_request", side_effect=OSError("unreachable")):
+            app.probe_node(node)
+        self.assertFalse(app.db.api_ok)
+
+    def test_node_health_requires_recent_heartbeat_and_successful_api_probe(self):
+        app = self.controller
+        now = app.datetime(2026, 12, 3, tzinfo=app.timezone.utc)
+        base = {"enabled":1,"last_seen":now.isoformat(),"api_ok":True,"api_checked_at":now.isoformat()}
+        with unittest.mock.patch.object(app, "now_utc", return_value=now):
+            self.assertTrue(app.is_healthy(base))
+            self.assertFalse(app.is_healthy({**base,"api_ok":False}))
+            self.assertFalse(app.is_healthy({**base,"last_seen":app.datetime(2026,12,3,tzinfo=app.timezone.utc).replace(year=2020).isoformat()}))
+
+    def test_untrusted_peer_cannot_spoof_forwarded_client_ip(self):
+        app = self.controller
+        handler = app.Handler.__new__(app.Handler)
+        handler.client_address = ("198.51.100.8", 5000)
+        handler.headers = {"X-Forwarded-For": "203.0.113.99"}
+        self.assertEqual(handler.client_ip(), "198.51.100.8")
+
+    def test_trusted_proxy_forwarded_chain_resolves_original_client(self):
+        app = self.controller
+        handler = app.Handler.__new__(app.Handler)
+        handler.client_address = ("127.0.0.1", 5000)
+        handler.headers = {"X-Forwarded-For": "203.0.113.99"}
+        self.assertEqual(handler.client_ip(), "203.0.113.99")
+
+    def test_used_license_retrieval_returns_saved_address_without_creating(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        code = "used-license"
+        app.db.licenses[code] = (30, "used")
+        app.db.active_instances[code] = ("radar.example.test:21455", "2030-01-01T00:00:00+00:00")
+        raw = f"codes={code}".encode()
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/redeem"
+        request.rfile = io.BytesIO(raw)
+        request.headers = {"Content-Length": str(len(raw))}
+        response_headers = {}
+        request.send_response = lambda status: setattr(request, "status", status)
+        request.send_header = lambda key, value: response_headers.__setitem__(key, value)
+        request.end_headers = lambda: None
+        with unittest.mock.patch.object(app, "node_request") as node_call:
+            app.Handler.do_POST(request)
+        node_call.assert_not_called()
+        self.assertEqual(request.status, 303)
+        result_token = response_headers["Location"].removeprefix("/redeem-result/")
+        self.assertEqual(app.REDEEM_RESULTS[result_token][1][0].address, "radar.example.test:21455")
+
+    def test_redeem_node_options_include_only_schedulable_nodes_and_fresh_rates(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        now = app.now_utc()
+        stamp = now.isoformat(timespec="seconds")
+        nodes = [
+            {"id":"ready","name":"East","public_host":"east.example.test","public_ip":"198.51.100.10",
+             "api_url":"http://10.0.0.2:8081","enabled":1,"state":"online","last_seen":stamp,
+             "api_ok":True,"api_checked_at":stamp,"memory_usage":25,"disk_usage":30,
+             "capacity":5,"bandwidth_mbps":100,"active_instances":1,"client_cidrs":[]},
+            {"id":"full","name":"Full","public_host":"full.example.test","public_ip":"198.51.100.11",
+             "api_url":"http://10.0.0.3:8081","enabled":1,"state":"online","last_seen":stamp,
+             "api_ok":True,"api_checked_at":stamp,"memory_usage":25,"disk_usage":30,
+             "capacity":1,"bandwidth_mbps":100,"active_instances":1,"client_cidrs":[]},
+            {"id":"offline","name":"Offline","public_host":"offline.example.test","public_ip":"198.51.100.12",
+             "api_url":"http://10.0.0.4:8081","enabled":1,"state":"online","last_seen":stamp,
+             "api_ok":False,"api_checked_at":stamp,"memory_usage":25,"disk_usage":30,
+             "capacity":5,"bandwidth_mbps":100,"active_instances":0,"client_cidrs":[]},
+        ]
+        app.db.sched_instance_counts = [("ready", 1), ("full", 1)]
+        app.db.node_traffic_rows = [("ready", 2048.0, 4096.0, now)]
+        with unittest.mock.patch.object(app, "node_rows", return_value=nodes):
+            options = app.redeem_node_options()
+
+        self.assertEqual(len(options), 1)
+        self.assertEqual(options[0]["id"], "ready")
+        self.assertEqual(options[0]["active_instances"], 1)
+        self.assertEqual(options[0]["capacity"], 5)
+        self.assertEqual(options[0]["bandwidth_mbps"], 100)
+        self.assertEqual(options[0]["memory_usage"], 25.0)
+        self.assertEqual(options[0]["upload_bytes_per_second"], 2048.0)
+        self.assertEqual(options[0]["download_bytes_per_second"], 4096.0)
+        self.assertAlmostEqual(options[0]["bandwidth_percent"], 4096 * 8 / 100_000_000 * 100)
+        self.assertFalse(options[0]["bandwidth_overloaded"])
+        self.assertEqual(options[0]["sampled_at"], stamp)
+        self.assertFalse({"address", "public_ip", "public_host", "api_url", "token_hash"} & options[0].keys())
+
+        app.db.node_traffic_rows = [("ready", None, None, now)]
+        with unittest.mock.patch.object(app, "node_rows", return_value=nodes):
+            sampling_option = app.redeem_node_options()[0]
+        self.assertIsNone(sampling_option["bandwidth_percent"])
+
+    def test_bandwidth_schema_migrates_existing_nodes_to_100_mbps(self):
+        statements = self.initial_database.statements
+        self.assertTrue(any(
+            "alter table nodes add column if not exists bandwidth_mbps integer not null default 100" in query.lower()
+            for query in statements
+        ))
+        self.assertTrue(any(
+            "alter table enrollment_tokens add column if not exists bandwidth_mbps integer not null default 100" in query.lower()
+            for query in statements
+        ))
+
+    def test_enrollment_bandwidth_is_stored_and_propagated_to_registered_node(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.sessions["enroll-session"] = "enroll-csrf"
+        request = self.make_admin_form({
+            "action":"enroll", "csrf_token":"enroll-csrf", "node_id":"fast-node",
+            "name":"Fast node", "public_ip":"fast.example.test", "api_url":"http://10.8.0.2:8081",
+            "capacity":"25", "bandwidth_mbps":"2500", "port_min":"9000", "port_max":"25000",
+        })
+        request.token_from_cookie = lambda: "enroll-session"
+        with unittest.mock.patch.object(app.secrets, "token_urlsafe", return_value="enroll-token"):
+            app.Handler.do_POST(request)
+        self.assertIn("/install-node.sh", request.redirected)
+        self.assertEqual(app.db.enrollment_insert_params[6], 2500)
+
+        enrolled = self.make_request("/api/node-enroll", {
+            "code":"enroll-token", "node_id":"fast-node", "api_url":"http://10.8.0.2:8081",
+        })
+        app.Handler.do_POST(enrolled)
+        self.assertEqual(enrolled.response[0], 201)
+        self.assertEqual(app.db.node_insert_params[7], 2500)
+
+    def test_bandwidth_percent_clamps_and_marks_overloaded_node(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        now = app.now_utc()
+        stamp = now.isoformat(timespec="seconds")
+        node = {"id":"small-link","name":"Small link","public_ip":"198.51.100.30",
+                "api_url":"http://10.0.0.30:8081","enabled":1,"state":"online","last_seen":stamp,
+                "api_ok":True,"api_checked_at":stamp,"memory_usage":73.5,"disk_usage":30,
+                "capacity":10,"bandwidth_mbps":1,"active_instances":1,"client_cidrs":[]}
+        app.db.node_traffic_rows = [("small-link", 500_000.0, 64_000.0, now)]
+        with unittest.mock.patch.object(app, "node_rows", return_value=[node]):
+            option = app.redeem_node_options()[0]
+        self.assertEqual(option["bandwidth_percent"], 100.0)
+        self.assertTrue(option["bandwidth_overloaded"])
+        self.assertEqual(option["memory_usage"], 73.5)
+
+    def test_public_redeem_node_endpoint_returns_safe_options(self):
+        app = self.controller
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/api/redeem-nodes"
+        request.response = None
+        request.send_json = lambda status, body: setattr(request, "response", (status, body))
+        options = [{"id":"node-a","name":"East","active_instances":2,"capacity":10,
+                    "bandwidth_mbps":100,"bandwidth_percent":0.16,"bandwidth_overloaded":False,
+                    "memory_usage":30.0,"upload_bytes_per_second":100.0,
+                    "download_bytes_per_second":200.0,"sampled_at":"2026-12-01T00:00:00+00:00"}]
+        with unittest.mock.patch.object(app, "redeem_node_options", return_value=options):
+            app.Handler.do_GET(request)
+        self.assertEqual(request.response, (200, {"nodes": options}))
+        self.assertFalse({"address", "public_ip", "public_host", "api_url", "token_hash"} & request.response[1]["nodes"][0].keys())
+
+    def test_selected_node_is_respected_and_unavailable_node_is_rejected(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        now = app.now_utc().isoformat(timespec="seconds")
+        available = {"id":"node-a","name":"A","public_host":"a.example.test","public_ip":"198.51.100.20",
+                     "api_url":"http://10.0.0.2:8081","enabled":1,"state":"online","last_seen":now,
+                     "api_ok":True,"api_checked_at":now,"memory_usage":20,"disk_usage":20,
+                     "capacity":5,"active_instances":1,"client_cidrs":[]}
+        full = {**available,"id":"node-full","capacity":1,"active_instances":1}
+        with unittest.mock.patch.object(app, "node_rows", return_value=[available, full]):
+            self.assertEqual(app.choose_node("203.0.113.20", "node-a")["id"], "node-a")
+            with self.assertRaises(app.SelectedNodeUnavailable):
+                app.choose_node("203.0.113.20", "node-full")
+            with self.assertRaises(app.SelectedNodeUnavailable):
+                app.choose_node("203.0.113.20", "stale-node")
+
+    def test_unavailable_selected_node_does_not_consume_license(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.db.licenses["fresh-license"] = (30, "new")
+        raw = b"codes=fresh-license&node_id=stale-node"
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/redeem"
+        request.client_address = ("198.51.100.20", 5000)
+        request.rfile = io.BytesIO(raw)
+        request.headers = {"Content-Length":str(len(raw))}
+        response_headers = {}
+        request.send_response = lambda status: setattr(request, "status", status)
+        request.send_header = lambda key, value: response_headers.__setitem__(key, value)
+        request.end_headers = lambda: None
+        with unittest.mock.patch.object(app, "choose_node", side_effect=app.SelectedNodeUnavailable("所选节点暂不可用或容量已满")):
+            app.Handler.do_POST(request)
+        self.assertEqual(app.db.licenses["fresh-license"], (30, "new"))
+        self.assertEqual(app.db.instances, {})
+        self.assertEqual(request.status, 303)
+        token = response_headers["Location"].removeprefix("/redeem-result/")
+        self.assertIn("所选节点暂不可用", app.REDEEM_RESULTS[token][1][0].status)
+
+    def test_redemption_reserves_and_confirms_license_in_transactions(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.db.licenses["fresh-license"] = (30, "new")
+        node = {"id":"node-a","name":"Node A"}
+        raw = b"codes=fresh-license"
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/redeem"
+        request.client_address = ("198.51.100.20", 5000)
+        request.rfile = io.BytesIO(raw)
+        request.headers = {"Content-Length":str(len(raw))}
+        response_headers = {}
+        request.send_response = lambda status: setattr(request, "status", status)
+        request.send_header = lambda key, value: response_headers.__setitem__(key, value)
+        request.end_headers = lambda: None
+        result = {"container_id":"container-a","port":21455,"address":"radar.example.test:21455"}
+        with unittest.mock.patch.object(app, "choose_node", return_value=node), unittest.mock.patch.object(app, "node_request", return_value=(201, result)) as node_call:
+            app.Handler.do_POST(request)
+
+        node_call.assert_called_once_with(node, "POST", "/v1/instances", {"instance_id":app.db.instances["fresh-license"]["id"]})
+        self.assertEqual(app.db.transaction_count, 2)
+        self.assertEqual(app.db.connection_context_exits, 0)
+        self.assertEqual(app.db.licenses["fresh-license"][1], "used")
+        self.assertEqual(app.db.instances["fresh-license"]["status"], "active")
+        result_token = response_headers["Location"].removeprefix("/redeem-result/")
+        self.assertEqual(app.REDEEM_RESULTS[result_token][1][0].address, result["address"])
+
+    def test_concurrent_redemption_creates_only_one_instance_for_a_license(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.db.licenses["concurrent-license"] = (30, "new")
+        node = {"id":"node-a","name":"Node A"}
+        node_selection_barrier = threading.Barrier(2)
+        create_calls = []
+        request_errors = []
+
+        def choose_same_node(_client_ip):
+            node_selection_barrier.wait(timeout=5)
+            return node
+
+        def create_once(_node, _method, _path, _body):
+            create_calls.append(True)
+            return 201, {"container_id":"container-a","port":21455,"address":"radar.example.test:21455"}
+
+        def redeem_request():
+            request = app.Handler.__new__(app.Handler)
+            request.path = "/redeem"
+            request.client_address = ("198.51.100.21", 5000)
+            request.rfile = io.BytesIO(b"codes=concurrent-license")
+            request.headers = {"Content-Length":"24"}
+            request.send_response = lambda _status: None
+            request.send_header = lambda _key, _value: None
+            request.end_headers = lambda: None
+            try:
+                app.Handler.do_POST(request)
+            except Exception as error:
+                request_errors.append(error)
+
+        with unittest.mock.patch.object(app, "choose_node", side_effect=choose_same_node), unittest.mock.patch.object(app, "node_request", side_effect=create_once):
+            workers = [threading.Thread(target=redeem_request) for _ in range(2)]
+            for worker in workers:
+                worker.start()
+            for worker in workers:
+                worker.join(timeout=10)
+
+        self.assertFalse(any(worker.is_alive() for worker in workers))
+        self.assertEqual(request_errors, [])
+        self.assertEqual(len(create_calls), 1)
+        self.assertEqual(app.db.licenses["concurrent-license"][1], "used")
+        self.assertEqual(app.db.instances["concurrent-license"]["status"], "active")
+
+    def test_admin_can_revoke_only_unused_license(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.db.licenses["unused-card"] = (30, "new")
+        request = self.make_admin_form({"action": "revoke_license", "license_id": "unused-card", "csrf_token": "csrf-token"})
+        app.sessions["admin-session"] = "csrf-token"
+        request.token_from_cookie = lambda: "admin-session"
+        app.Handler.do_POST(request)
+        self.assertEqual(app.db.licenses["unused-card"], (30, "revoked"))
+        self.assertIn("已撤销", request.redirected)
+
+        used = self.make_admin_form({"action": "revoke_license", "license_id": "used-card", "csrf_token": "csrf-token"})
+        app.db.licenses["used-card"] = (30, "used")
+        used.token_from_cookie = lambda: "admin-session"
+        app.Handler.do_POST(used)
+        self.assertEqual(used.response[0], 409)
+        self.assertEqual(app.db.licenses["used-card"], (30, "used"))
+
+    def test_admin_can_update_node_bandwidth_capacity(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.sessions["bandwidth-session"] = "bandwidth-csrf"
+        request = self.make_admin_form({
+            "action": "set_node_bandwidth", "node_id": "node-a", "bandwidth_mbps": "500",
+            "csrf_token": "bandwidth-csrf",
+        })
+        request.token_from_cookie = lambda: "bandwidth-session"
+        app.Handler.do_POST(request)
+        self.assertEqual(app.db.node_bandwidth_update, (500, "node-a"))
+        self.assertIn("500 Mbps", request.redirected)
+
+        invalid = self.make_admin_form({
+            "action": "set_node_bandwidth", "node_id": "node-a", "bandwidth_mbps": "0",
+            "csrf_token": "bandwidth-csrf",
+        })
+        invalid.token_from_cookie = lambda: "bandwidth-session"
+        app.Handler.do_POST(invalid)
+        self.assertEqual(invalid.response[0], 400)
+
+    def test_admin_post_requires_session_bound_csrf_token(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.sessions["session-a"] = "csrf-a"
+        request = self.make_admin_form({"action": "revoke_license", "code": "card", "csrf_token": "csrf-b"})
+        request.token_from_cookie = lambda: "session-a"
+        app.Handler.do_POST(request)
+        self.assertEqual(request.response[0], 403)
+        self.assertEqual(app.db.licenses, {})
+
+    def test_enrollment_reports_invalid_field_and_preserves_other_values(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.sessions["enroll-session"] = "enroll-csrf"
+        values = {
+            "action": "enroll", "csrf_token": "enroll-csrf", "node_id": "node-a",
+            "name": "Node A", "public_ip": "node.example.test", "api_url": "http://node.example.test:8081",
+        }
+        for fields, invalid_field in (
+            (values, "api_url"),
+            ({**values, "api_url": "http://10.8.0.2:8081", "port_min": "20000", "port_max": "10000"}, "port_max"),
+        ):
+            with self.subTest(field=invalid_field):
+                request = self.make_admin_form(fields)
+                request.token_from_cookie = lambda: "enroll-session"
+                app.Handler.do_POST(request)
+                status, html = request.response
+                self.assertEqual(status, 400)
+                self.assertIn('id="enroll-error"', html)
+                self.assertRegex(html, rf'name="{invalid_field}"[^>]*aria-invalid="true"')
+                self.assertIn('name="name" value="Node A"', html)
+
+        request = self.make_admin_form({**values, "api_url": "http://10.8.0.2:8081"})
+        request.token_from_cookie = lambda: "enroll-session"
+        app.Handler.do_POST(request)
+        self.assertIn("/install-node.sh", request.redirected)
+
+    def test_admin_page_injects_csrf_token_into_each_post_form(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.sessions["page-session"] = "session-csrf-token"
+        page = app.page("admin", csrf_token=app.sessions["page-session"])
+        forms = re.findall(r"<form\b[^>]*method='post'[^>]*>(.*?)</form>", page, re.DOTALL)
+        self.assertGreater(len(forms), 0)
+        for form in forms:
+            self.assertEqual(form.count("name='csrf_token' value='session-csrf-token'"), 1)
+
+    def test_node_domain_edit_updates_existing_addresses_without_editing_agent_url(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.sessions["domain-session"] = "domain-csrf"
+        request = self.make_admin_form({
+            "action": "set_node_host", "csrf_token": "domain-csrf", "node_id": "node-a",
+            "public_host": "HK1.Example.Test.",
+        })
+        request.token_from_cookie = lambda: "domain-session"
+        app.Handler.do_POST(request)
+        self.assertEqual(app.db.host_update, ("hk1.example.test", "node-a"))
+        self.assertEqual(app.db.state_updates[0][1], ("hk1.example.test", "hk1.example.test", "node-a"))
+        self.assertEqual(app.db.transaction_count, 1)
+
+    def test_public_address_accepts_hostname_or_ip_and_rejects_url(self):
+        app = self.controller
+        self.assertEqual(app.normalize_public_host("2001:db8::1"), "2001:db8::1")
+        self.assertEqual(app.node_address_prefix("2001:db8::1"), "[2001:db8::1]")
+        for value in ("http://node.example.test", "node.example.test:8081", "-node.example.test", "node..test"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                app.normalize_public_host(value)
+
+    def test_html_responses_are_not_cached(self):
+        handler = self.controller.Handler.__new__(self.controller.Handler)
+        headers = {}
+        handler.send_response = lambda _status: None
+        handler.send_header = lambda key, value: headers.__setitem__(key, value)
+        handler.end_headers = lambda: None
+        handler.wfile = io.BytesIO()
+
+        self.controller.Handler.send_page(handler, "sensitive card and address")
+
+        self.assertEqual(headers["Cache-Control"], "no-store")
+
+    def test_session_cookie_secure_flag_matches_public_url_scheme(self):
+        app = self.controller
+        self.assertEqual(app.session_cookie_secure("http://172.20.223.107:8080"), "")
+        self.assertEqual(app.session_cookie_secure("https://panel.example.test"), "; Secure")
+
+    def test_argon2id_hash_takes_precedence_over_legacy_password(self):
+        app = self.controller
+        hashed = app.PASSWORD_HASHER.hash("管理员口令")
+        with unittest.mock.patch.object(app, "ADMIN_PASSWORD_HASH", hashed):
+            self.assertTrue(app.verify_admin_password("管理员口令"))
+            self.assertFalse(app.verify_admin_password(app.ADMIN_PASSWORD))
+
+    def test_admin_login_rate_limits_repeated_failed_attempts(self):
+        app = self.controller
+        for count in range(app.LOGIN_ATTEMPTS + 1):
+            request = self.make_admin_form({"password": "incorrect"})
+            request.is_admin = lambda: False
+            request.client_address = ("198.51.100.70", 5000)
+            request.send_page = lambda body, status=200, headers=None: setattr(request, "response", (status, headers))
+            app.Handler.do_POST(request)
+            self.assertEqual(request.response[0], 403 if count < app.LOGIN_ATTEMPTS else 429)
+        self.assertEqual(request.response[1]["Retry-After"], str(app.LOGIN_WINDOW))
+
+    def test_node_request_does_not_follow_agent_redirect(self):
+        app = self.controller
+        requested_paths = []
+
+        class RedirectAgent(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requested_paths.append(self.path)
+                self.send_response(302 if self.path == "/v1/health" else 200)
+                self.send_header("Location", "/unexpected-redirect")
+                self.end_headers()
+
+            def log_message(self, *_):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), RedirectAgent) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            node = {"id": "redirect-node", "api_url": f"http://127.0.0.1:{server.server_port}"}
+            try:
+                with unittest.mock.patch.dict(app.NODE_SECRETS, {"redirect-node": "test-node-credential"}):
+                    with self.assertRaises(app.NodeRequestError) as raised:
+                        app.node_request(node, "GET", "/v1/health")
+                self.assertEqual(raised.exception.status, 302)
+                self.assertEqual(requested_paths, ["/v1/health"])
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
+    def test_expired_instance_is_marked_after_node_stop_succeeds(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.db.expired_rows = [("instance-1", "license-1", "node-1")]
+        node = {"id": "node-1"}
+        with unittest.mock.patch.object(app, "node_rows", return_value=[node]), unittest.mock.patch.object(app, "node_request", return_value=(200, {})) as request:
+            app.expire_due_instances()
+        request.assert_called_once_with(node, "POST", "/v1/instances/instance-1/stop")
+        self.assertEqual(len(app.db.state_updates), 2)
+
+    def test_expired_instance_remains_active_when_node_is_unreachable(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.db.expired_rows = [("instance-2", "license-2", "node-1")]
+        with unittest.mock.patch.object(app, "node_rows", return_value=[{"id": "node-1"}]), unittest.mock.patch.object(app, "node_request", side_effect=OSError("offline")):
+            with self.assertLogs(level="ERROR"):
+                app.expire_due_instances()
+        self.assertEqual(app.db.state_updates, [])
+
+    def test_disabled_node_is_still_contacted_to_expire_existing_instance(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.db.expired_rows = [("instance-3", "license-3", "node-1")]
+        disabled_node = {"id": "node-1", "enabled": 0}
+        with unittest.mock.patch.object(app, "node_rows", return_value=[disabled_node]), unittest.mock.patch.object(app, "node_request", return_value=(200, {})) as request:
+            app.expire_due_instances()
+        request.assert_called_once_with(disabled_node, "POST", "/v1/instances/instance-3/stop")
+        self.assertEqual(len(app.db.state_updates), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

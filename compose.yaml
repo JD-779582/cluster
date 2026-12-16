@@ -1,0 +1,107 @@
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    container_name: nexoradar-cluster-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-nexoradar}
+      POSTGRES_USER: ${POSTGRES_USER:-nexoradar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nexoradar} -d ${POSTGRES_DB:-nexoradar}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - backend
+
+  controller:
+    build:
+      context: .
+      dockerfile: controller.Dockerfile
+      args:
+        PYTHON_BASE_IMAGE: ${PYTHON_BASE_IMAGE:-python:3.12-slim}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    image: nexoradar-cluster-controller:latest
+    container_name: nexoradar-cluster-controller
+    restart: unless-stopped
+    command: ["python", "/app/controller.py"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
+      LICENSE_HASH_KEY: ${LICENSE_HASH_KEY:?Set LICENSE_HASH_KEY in .env}
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?Set BACKUP_ENCRYPTION_KEY in .env}
+      PUBLIC_URL: https://${PANEL_DOMAIN:?Set PANEL_DOMAIN in .env}
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:-nexoradar}
+      PGUSER: ${POSTGRES_USER:-nexoradar}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      NODE_SECRETS_FILE: /data/node-secrets.json
+      CONTROLLER_PORT: "8080"
+      HEARTBEAT_MAX_AGE: "120"
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-127.0.0.1/32,::1/128,172.30.0.2/32}
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    volumes:
+      - ./controller.py:/app/controller.py:ro
+      - ./node_agent.py:/app/node_agent.py:ro
+      - ./install-node.sh:/app/install-node.sh:ro
+      - ./scheduling.py:/app/scheduling.py:ro
+      - controller-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    networks:
+      edge:
+        ipv4_address: ${CONTROLLER_EDGE_IP:-172.30.0.3}
+      backend: {}
+
+  https:
+    image: ${CADDY_IMAGE:-caddy:2-alpine}
+    container_name: nexoradar-cluster-https
+    restart: unless-stopped
+    environment:
+      PANEL_DOMAIN: ${PANEL_DOMAIN:?Set PANEL_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      controller:
+        condition: service_healthy
+    networks:
+      edge:
+        ipv4_address: ${CADDY_IP:-172.30.0.2}
+
+volumes:
+  postgres-data:
+  controller-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-172.30.0.0/24}
+  backend:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${BACKEND_SUBNET:-172.31.0.0/24}
