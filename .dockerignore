@@ -1,0 +1,11 @@
+.env
+.env.*
+*.db
+*.db-*
+node-secrets.json
+containers-inspect.json
+legacy-instances.json
+__pycache__/
+**/__pycache__/
+*.pyc
+.git/
