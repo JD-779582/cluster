@@ -59,8 +59,52 @@ radar_binary_url="${RADAR_BINARY_URL:-https://media.meilinvps.com/f.php?id=nkNmL
 node_bind_address="${NODE_BIND_ADDRESS:-0.0.0.0}"
 python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$node_bind_address"
 install -d -m 0750 "$install_dir"
-curl -fL "$CONTROLLER_URL/node-agent.py" -o "$install_dir/node_agent.py"
-curl -fL "$radar_binary_url" -o "$install_dir/nexoradar"
+
+download_file() {
+  local url="$1"
+  local destination="$2"
+  local partial="${destination}.part"
+  local attempt=1
+  local curl_status
+
+  if [[ ! -e "$partial" && -s "$destination" ]]; then
+    mv "$destination" "$partial"
+  fi
+
+  while (( attempt <= 5 )); do
+    echo "Downloading $(basename "$destination") (attempt $attempt/5)"
+    if [[ -s "$partial" ]]; then
+      if curl -fL --connect-timeout 20 --continue-at - "$url" -o "$partial"; then
+        mv -f "$partial" "$destination"
+        return 0
+      else
+        curl_status=$?
+      fi
+    else
+      if curl -fL --connect-timeout 20 "$url" -o "$partial"; then
+        mv -f "$partial" "$destination"
+        return 0
+      else
+        curl_status=$?
+      fi
+    fi
+
+    if (( curl_status == 33 )); then
+      echo 'The download server refused to resume. Retrying from the beginning.' >&2
+      rm -f "$partial"
+    else
+      echo "Download failed with curl exit code $curl_status. A partial file will be resumed on retry." >&2
+    fi
+    sleep $((attempt * 3))
+    ((attempt += 1))
+  done
+
+  echo "Download failed after five attempts. Partial file retained at $partial" >&2
+  return 1
+}
+
+download_file "$CONTROLLER_URL/node-agent.py" "$install_dir/node_agent.py"
+download_file "$radar_binary_url" "$install_dir/nexoradar"
 chmod 0755 "$install_dir/nexoradar"
 cat > "$install_dir/Dockerfile" <<'DOCKERFILE'
 ARG RADAR_BASE_IMAGE=debian:bookworm-slim

@@ -12,6 +12,7 @@ import re
 import secrets
 import shlex
 import threading
+import tempfile
 import time
 from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -31,7 +32,9 @@ from scheduling import available_nodes, select_node
 DATABASE_URL = os.environ.get("DATABASE_URL")
 ADMIN_PASSWORD_HASH = os.environ.get("ADMIN_PASSWORD_HASH", "")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+ADMIN_PASSWORD_FILE = os.environ.get("ADMIN_PASSWORD_FILE", "/data/admin-password.hash")
 PASSWORD_HASHER = PasswordHasher()
+admin_password_lock = threading.Lock()
 if ADMIN_PASSWORD_HASH:
     if extract_parameters(ADMIN_PASSWORD_HASH).type is not Type.ID:
         raise ValueError("ADMIN_PASSWORD_HASH must be an Argon2id hash")
@@ -186,12 +189,46 @@ def now_utc():
 
 
 def verify_admin_password(password):
-    if ADMIN_PASSWORD_HASH:
+    with admin_password_lock:
         try:
-            return PASSWORD_HASHER.verify(ADMIN_PASSWORD_HASH, password)
-        except (InvalidHashError, VerificationError):
+            with open(ADMIN_PASSWORD_FILE, encoding="utf-8") as password_file:
+                configured_hash = password_file.read().strip()
+        except FileNotFoundError:
+            configured_hash = ADMIN_PASSWORD_HASH
+        except OSError:
+            logging.exception("Could not read the persisted administrator password hash")
             return False
-    return hmac.compare_digest(password.encode(), ADMIN_PASSWORD.encode())
+        if configured_hash:
+            try:
+                return PASSWORD_HASHER.verify(configured_hash, password)
+            except (InvalidHashError, VerificationError):
+                return False
+        return hmac.compare_digest(password.encode(), ADMIN_PASSWORD.encode())
+
+
+def save_admin_password_hash(password_hash):
+    password_directory = os.path.dirname(os.path.abspath(ADMIN_PASSWORD_FILE))
+    os.makedirs(password_directory, mode=0o700, exist_ok=True)
+    descriptor, temporary_path = tempfile.mkstemp(prefix=".admin-password-", dir=password_directory)
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as password_file:
+            password_file.write(password_hash + "\n")
+            password_file.flush()
+            os.fsync(password_file.fileno())
+        with admin_password_lock:
+            os.replace(temporary_path, ADMIN_PASSWORD_FILE)
+            os.chmod(ADMIN_PASSWORD_FILE, 0o600)
+    except Exception:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+        try:
+            os.unlink(temporary_path)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def admin_login_status(source, password):
@@ -1188,6 +1225,34 @@ class Handler(BaseHTTPRequestHandler):
             if not self.csrf_valid(form):
                 return self.send_admin_page("安全校验失败，请刷新页面后重试", 403)
             action = form.get("action", [""])[0]
+            if action == "change_admin_password":
+                current_password = form.get("current_password", [""])[0]
+                new_password = form.get("new_password", [""])[0]
+                confirm_password = form.get("confirm_password", [""])[0]
+                if not 12 <= len(new_password) <= 1024:
+                    return self.send_admin_page("新密码长度须为 12 到 1024 个字符", 400)
+                if not hmac.compare_digest(new_password.encode(), confirm_password.encode()):
+                    return self.send_admin_page("两次输入的新密码不一致", 400)
+                password_status = admin_login_status(self.client_ip(), current_password)
+                if password_status == 429:
+                    return self.send_admin_page("密码校验尝试过于频繁，请稍后重试", 429)
+                if password_status != 200:
+                    return self.send_admin_page("当前密码不正确", 403)
+                try:
+                    password_hash = PASSWORD_HASHER.hash(new_password)
+                    save_admin_password_hash(password_hash)
+                except OSError:
+                    logging.exception("Could not save the administrator password hash")
+                    return self.send_admin_page("密码保存失败，请稍后重试", 500)
+                session = self.token_from_cookie()
+                with session_lock:
+                    if session not in sessions:
+                        return self.send_page(page("login", "请重新登录"), 403)
+                    sessions.clear()
+                    sessions[session] = secrets.token_urlsafe(32)
+                with login_lock:
+                    login_attempts.pop(self.client_ip(), None)
+                return self.redirect_admin("管理员密码已更新，其他登录会话已退出")
             if action == "set_node_enabled":
                 node_id = form.get("node_id", [""])[0]
                 enabled = form.get("enabled", [""])[0]

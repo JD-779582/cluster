@@ -26,6 +26,7 @@ services:
       PGDATABASE: nexoradar_test
       PGUSER: nexoradar_test
       PGPASSWORD: local-test-only-password
+      DATABASE_URL: postgresql://nexoradar_test:local-test-only-password@postgres:5432/nexoradar_test
       LICENSE_HASH_KEY: local-isolated-test-license-hash-key-32-characters
       BACKUP_ENCRYPTION_KEY: local-isolated-test-backup-key-32-characters
       NODE_SECRETS_FILE: /tmp/node-secrets.json

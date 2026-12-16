@@ -31,7 +31,9 @@ sudo bash ./deploy-controller.sh panel.example.com
 
 `.env` 中的 `LICENSE_HASH_KEY` 和 `BACKUP_ENCRYPTION_KEY` 都是持久数据密钥。将 `.env` 加密备份到服务器以外的位置。卡密创建后不要更换 `LICENSE_HASH_KEY`，否则已有卡密无法再被验证。需要读取数据库或迁移快照时，必须使用创建备份时的 `BACKUP_ENCRYPTION_KEY`。管理员密码可以按常规方式轮换，数据库密码变更时需同步更新 PostgreSQL 凭证。
 
-如需改用 Argon2id 保存管理员密码，更新镜像后可运行以下命令生成摘要：
+登录后可在管理面板的“账户安全”区域修改管理员密码。操作时需要验证当前密码，新密码使用 Argon2id 哈希并保存到持久化 `controller-data` 卷中的 `/data/admin-password.hash`，其他已登录会话会退出。保留 `controller-data` 卷，以便容器重建后继续使用新密码。首次部署和该文件不存在时，面板仍使用 `.env` 中的初始管理员密码或哈希。
+
+也可在首次部署前用 Argon2id 配置管理员密码。更新镜像后可运行以下命令生成摘要：
 
 ```bash
 docker compose exec controller python -c 'from argon2 import PasswordHasher; from getpass import getpass; print(PasswordHasher().hash(getpass()))'
@@ -62,7 +64,7 @@ curl -fsS https://panel.example.com/health
 | --- | --- | --- |
 | `PANEL_DOMAIN` | 部署脚本参数 | 面板 HTTPS 域名，DNS 必须指向中央服务器。 |
 | `ADMIN_PASSWORD` | 首次安装时随机生成 | 管理员登录密码，属于秘密。`ADMIN_PASSWORD` 与 `ADMIN_PASSWORD_HASH` 必须至少配置一个。 |
-| `ADMIN_PASSWORD_HASH` | 空 | 可选 Argon2id 管理员密码摘要。配置后优先于 `ADMIN_PASSWORD`，建议删除明文密码。 |
+| `ADMIN_PASSWORD_HASH` | 空 | 初始管理员密码的可选 Argon2id 摘要。面板保存的新密码位于持久化 `controller-data` 卷中，并优先使用。 |
 | `POSTGRES_DB`、`POSTGRES_USER` | `nexoradar` | PostgreSQL 数据库名和用户。初始化后更改需要迁移数据库。 |
 | `POSTGRES_PASSWORD` | 首次安装时随机生成 | PostgreSQL 凭证，属于秘密，需与数据库卷一起保管。 |
 | `LICENSE_HASH_KEY` | 首次安装时随机生成 | 卡密 HMAC 密钥，属于长期秘密。卡密生成后不可更换，否则已有卡密无法验证。 |
@@ -92,6 +94,8 @@ Compose 的可选基础设施变量如下。默认静态 IP 与网络子网需�
 节点需要 Linux、systemd、出站 HTTPS 和可从中央面板访问的节点 API。自动安装会尝试通过系统包管理器安装 Docker，必要时调用 Docker 官方安装脚本，并要求 Docker Engine API 1.44 或更新版本。管理员在 `/admin` 填写节点 ID、名称、公网连接地址、节点 API 地址、实例容量、带宽上限、端口范围和可选的客户端 IP/CIDR，然后在目标节点执行生成的一次性安装命令。带宽上限缺省为 100 Mbps，可按节点实际线路填写 1–100000 Mbps。已登记节点升级后也可直接在节点列表修改该值。旧数据库中的节点升级时会先按 100 Mbps 初始化，部署后应按实际线路容量核对。
 
 节点 API 默认监听 TCP 8081。推荐使用 WireGuard 等私网，让中央面板通过私网 HTTP 访问节点 API。可在 `node.env` 中设置 `NODE_BIND_ADDRESS` 为节点私网 IPv4，或绑定 `127.0.0.1` 并由 HTTPS 反向代理转发。公网防火墙应限制 8081 仅允许中央面板或 VPN 网段访问。雷达节点还需按端口范围开放客户访问端口。
+
+接入命令按固定顺序包含中央面板 URL、注册码、节点 ID、节点名称、客户连接域名或 IP、节点控制 API URL。客户连接地址应解析到雷达节点。控制 API URL 也必须指向这台雷达节点的 Agent，例如私网 `http://10.8.0.2:8081` 或经过 HTTPS 代理的节点 API 地址，不能填写中央面板自身的域名。
 
 管理员生成的一次性安装命令会把注册参数作为脚本位置参数传入，包括控制器 URL、注册码、节点 ID、名称、客户连接地址和节点 API URL。注册成功后，凭证和 Agent 设置写入 `/opt/nexoradar-cluster-node/node.env`，文件含 `NODE_TOKEN`，应视为秘密并限制访问权限。可调整的 Agent 变量如下。修改 `node.env` 后用 `systemctl restart nexoradar-node` 应用。
 
@@ -139,6 +143,10 @@ sudo bash -c '
 ```
 
 升级保留 `node.env`、节点凭证和运行中的雷达容器。升级后在后台确认节点恢复心跳。
+
+### 节点安装时大文件下载中断
+
+首次安装会从 `RADAR_BINARY_URL` 下载约 302 MB 的雷达可执行文件。若服务器到下载源的连接中断，旧安装脚本会直接退出。更新后的安装脚本会对部分文件续传并重试五次；重试仍失败时，检查节点服务器能否访问下载源，或在运行安装命令前把 `RADAR_BINARY_URL` 设置为该节点可访问的同版本二进制文件地址。续传文件暂存于 `/opt/nexoradar-cluster-node/nexoradar.part`。
 
 ## 更换实例节点
 

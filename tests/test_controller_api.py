@@ -212,10 +212,11 @@ class ControllerApiTests(unittest.TestCase):
     def setUpClass(cls):
         cls.original_environment = {
             name:os.environ.get(name)
-            for name in ("ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "NODE_SECRETS_FILE", "DATABASE_URL", "LICENSE_HASH_KEY")
+            for name in ("ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_PASSWORD_FILE", "NODE_SECRETS_FILE", "DATABASE_URL", "LICENSE_HASH_KEY")
         }
         cls.tempdir = tempfile.TemporaryDirectory()
         os.environ["ADMIN_PASSWORD"] = "test-only"
+        os.environ["ADMIN_PASSWORD_FILE"] = str(Path(cls.tempdir.name) / "admin-password.hash")
         os.environ["LICENSE_HASH_KEY"] = "test-only-card-hash-key-with-at-least-32-characters"
         os.environ.pop("ADMIN_PASSWORD_HASH", None)
         os.environ["NODE_SECRETS_FILE"] = str(Path(cls.tempdir.name) / "node-secrets.json")
@@ -728,6 +729,63 @@ class ControllerApiTests(unittest.TestCase):
         app.Handler.do_POST(invalid)
         self.assertEqual(invalid.response[0], 400)
 
+    def test_admin_can_change_password_with_current_password_and_revoke_other_sessions(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        password_file = Path(app.ADMIN_PASSWORD_FILE)
+        self.addCleanup(lambda: password_file.unlink(missing_ok=True))
+        app.sessions["password-session"] = "password-csrf"
+        app.sessions["other-session"] = "other-csrf"
+        request = self.make_admin_form({
+            "action": "change_admin_password",
+            "csrf_token": "password-csrf",
+            "current_password": "test-only",
+            "new_password": "NewSecurePassword2026",
+            "confirm_password": "NewSecurePassword2026",
+        })
+        request.token_from_cookie = lambda: "password-session"
+        request.client_ip = lambda: "198.51.100.80"
+
+        app.Handler.do_POST(request)
+
+        self.assertIn("管理员密码已更新", request.redirected)
+        self.assertTrue(app.verify_admin_password("NewSecurePassword2026"))
+        self.assertFalse(app.verify_admin_password("test-only"))
+        self.assertIn("password-session", app.sessions)
+        self.assertNotIn("other-session", app.sessions)
+        self.assertNotEqual(app.sessions["password-session"], "password-csrf")
+        self.assertTrue(Path(app.ADMIN_PASSWORD_FILE).is_file())
+
+    def test_admin_password_change_rejects_wrong_current_password_and_mismatch(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.sessions["password-session"] = "password-csrf"
+        request = self.make_admin_form({
+            "action": "change_admin_password",
+            "csrf_token": "password-csrf",
+            "current_password": "incorrect",
+            "new_password": "NewSecurePassword2026",
+            "confirm_password": "NewSecurePassword2026",
+        })
+        request.token_from_cookie = lambda: "password-session"
+        request.client_ip = lambda: "198.51.100.81"
+        app.Handler.do_POST(request)
+        self.assertEqual(request.response[0], 403)
+        self.assertFalse(Path(app.ADMIN_PASSWORD_FILE).exists())
+
+        mismatch = self.make_admin_form({
+            "action": "change_admin_password",
+            "csrf_token": "password-csrf",
+            "current_password": "test-only",
+            "new_password": "NewSecurePassword2026",
+            "confirm_password": "DifferentSecurePassword2026",
+        })
+        mismatch.token_from_cookie = lambda: "password-session"
+        mismatch.client_ip = lambda: "198.51.100.81"
+        app.Handler.do_POST(mismatch)
+        self.assertEqual(mismatch.response[0], 400)
+        self.assertFalse(Path(app.ADMIN_PASSWORD_FILE).exists())
+
     def test_admin_post_requires_session_bound_csrf_token(self):
         app = self.controller
         app.db = FakeDatabase()
@@ -774,6 +832,10 @@ class ControllerApiTests(unittest.TestCase):
         self.assertGreater(len(forms), 0)
         for form in forms:
             self.assertEqual(form.count("name='csrf_token' value='session-csrf-token'"), 1)
+        self.assertIn('id="security"', page)
+        self.assertIn('name="current_password"', page)
+        self.assertIn('name="new_password"', page)
+        self.assertIn('name="confirm_password"', page)
 
     def test_node_domain_edit_updates_existing_addresses_without_editing_agent_url(self):
         app = self.controller

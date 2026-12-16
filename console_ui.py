@@ -417,11 +417,13 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
           <a href="#licenses">卡密与实例</a>
           <a href="#migrations">迁移任务</a>
           <a href="#renewal">续期实例</a>
+          <a href="#security">账户安全</a>
         </nav>
       </aside>
       <div class="workspace">
         <header class="topbar">
           <span>集群控制台</span>
+          <a class="secondary button" href="#security">修改密码</a>
           <form method='post' action='/admin/logout'>{csrf}<button class="secondary">退出登录</button></form>
         </header>
         <main class="workspace-body">
@@ -503,6 +505,19 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
               <label>续期天数<input name="days" type="number" min="1" max="3650" value="30" required></label>
             </div>
               <div class="form-actions"><button>提交续期</button><p class="helper">有效实例从原到期时间延长，已到期实例从恢复时间起算</p></div>
+            </form>
+          </section>
+          <section id="security" class="section">
+            <div class="heading"><h2>账户安全</h2></div>
+            <form class="panel password-form" method='post' action='/admin'>
+              {csrf}
+              <input type="hidden" name="action" value="change_admin_password">
+              <div class="form-grid password-grid">
+                <label>当前密码<input name="current_password" type="password" autocomplete="current-password" required></label>
+                <label>新密码<input name="new_password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required></label>
+                <label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required></label>
+              </div>
+              <div class="form-actions"><button>更新管理员密码</button><p class="helper">新密码至少 12 个字符。更新后其他管理员会话将退出。</p></div>
             </form>
           </section>
         </main>

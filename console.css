@@ -138,6 +138,7 @@ textarea { resize: vertical; min-height: 144px; }
 .form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 16px; }
 .issue-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .renewal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.password-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .form-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
 .notice { margin: 12px 0; padding: 14px 16px; overflow-wrap: anywhere; background: var(--accent-soft); border: 1px solid #e6c9b8; border-inline-start: 3px solid var(--accent); border-radius: 8px; }
 .notice.alert { color: var(--bad); background: var(--bad-soft); border-color: #e7c6bf; }
