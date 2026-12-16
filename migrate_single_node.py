@@ -14,7 +14,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import psycopg
-from card_codes import digest as card_digest, prefix as card_prefix
+from card_codes import digest as card_digest, encrypt as encrypt_card_code, prefix as card_prefix
 
 
 def hmac_file(path, key):
@@ -188,9 +188,9 @@ def import_records(connection, node_id, records):
         host = f"[{node[0]}]" if ":" in node[0] and not node[0].startswith("[") else node[0]
         for index, (license_id, code, status, days, instance_id, container_id, port, expiry, container_name) in enumerate(records, 1):
             inserted = connection.execute(
-                "insert into licenses(id,code_hash,code_prefix,days,kind,status,created_at) values(%s,%s,%s,%s,'activation',%s,%s) "
+                "insert into licenses(id,code_hash,code_prefix,code_encrypted,days,kind,status,created_at) values(%s,%s,%s,%s,%s,'activation',%s,%s) "
                 "on conflict(code_hash) do nothing",
-                (license_id, card_digest(code), card_prefix(code), days, status, now),
+                (license_id, card_digest(code), card_prefix(code), encrypt_card_code(code), days, status, now),
             )
             if inserted.rowcount != 1:
                 raise ValueError(f"License at row {index} already exists. No records were imported")

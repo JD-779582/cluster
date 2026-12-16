@@ -14,7 +14,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from unittest.mock import patch
 
-from card_codes import digest as card_digest
+from card_codes import decrypt as card_decrypt, digest as card_digest
 from migrate_plaintext_cards import verify_encrypted_backup
 from migrate_single_node import (
     containers_by_port,
@@ -157,6 +157,10 @@ class ImportTests(unittest.TestCase):
                     "select id,container_id,address,status,container_name from instances where license_id=%s", (records[0][0],),
                 ).fetchone()
                 self.assertEqual(instance, (records[0][4], CONTAINER, "legacy.example.test:9009", "active", "nexoradar-9"))
+                encrypted_code = connection.execute(
+                    "select code_encrypted from licenses where id=%s", (records[0][0],),
+                ).fetchone()[0]
+                self.assertEqual(card_decrypt(encrypted_code), code)
                 with self.assertRaisesRegex(ValueError, "already exists"):
                     import_records(connection, marker, [("new-license", unused, "new", 30, None, None, None, None, None), *records])
                 self.assertIsNone(connection.execute("select 1 from licenses where code_hash=%s", (card_digest(unused),)).fetchone())

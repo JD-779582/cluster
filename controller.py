@@ -22,7 +22,13 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 import psycopg
-from card_codes import digest as card_digest, generate as generate_card_code, prefix as card_prefix
+from card_codes import (
+    decrypt as decrypt_card_code,
+    digest as card_digest,
+    encrypt as encrypt_card_code,
+    generate as generate_card_code,
+    prefix as card_prefix,
+)
 from argon2 import PasswordHasher, extract_parameters
 from argon2.exceptions import InvalidHashError, VerificationError
 from argon2.low_level import Type
@@ -50,6 +56,17 @@ def session_cookie_secure(public_url):
 COOKIE_SECURE = session_cookie_secure(PUBLIC_URL)
 PORT = int(os.environ.get("CONTROLLER_PORT", "8080"))
 HEARTBEAT_MAX_AGE = int(os.environ.get("HEARTBEAT_MAX_AGE", "120"))
+ADMIN_ROUTE_VIEWS = {
+    "/admin": "overview",
+    "/admin/nodes": "nodes",
+    "/admin/enroll": "enroll",
+    "/admin/cards": "cards",
+    "/admin/licenses": "licenses",
+    "/admin/renewal-cards": "renewal-cards",
+    "/admin/migrations": "migrations",
+    "/admin/renew": "renewal",
+    "/admin/security": "security",
+}
 TRUSTED_PROXY_NETWORKS = [ipaddress.ip_network(value.strip(), strict=False) for value in os.environ.get("TRUSTED_PROXY_CIDRS", "127.0.0.1/32,::1/128").split(",") if value.strip()]
 PRIVATE_NODE_API_NETWORKS = [ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10", "::1/128")]
 
@@ -97,12 +114,13 @@ create table if not exists nodes (
     cursor.execute("alter table nodes add column if not exists disk_usage numeric not null default 0")
     cursor.execute("""
 create table if not exists licenses (
-  id text primary key, code_hash text not null unique, code_prefix text not null,
+  id text primary key, code_hash text not null unique, code_prefix text not null, code_encrypted text,
   days integer not null, kind text not null default 'activation', status text not null default 'new',
   created_at text not null
 )
 """)
     cursor.execute("alter table licenses add column if not exists kind text not null default 'activation'")
+    cursor.execute("alter table licenses add column if not exists code_encrypted text")
     cursor.execute("""
 create table if not exists instances (
   id text primary key, license_id text not null unique, node_id text not null,
@@ -514,6 +532,10 @@ def redeem_node_options():
                group by node_id""",
             (node_ids,),
         ).fetchall()
+        active_rows = db.execute(
+            "select node_id,count(*) from instances where node_id=any(%s) and status='active' group by node_id",
+            (node_ids,),
+        ).fetchall()
     traffic = {}
     for node_id, upload_bytes, download_bytes, sampled_at in traffic_rows:
         traffic[node_id] = (
@@ -521,10 +543,17 @@ def redeem_node_options():
             float(download_bytes) if download_bytes is not None else None,
             sampled_at.isoformat(timespec="seconds") if sampled_at else None,
         )
+    active_counts = dict(active_rows)
     options = []
     for node in candidates:
         upload_bytes, download_bytes, sampled_at = traffic.get(node["id"], (None, None, None))
-        if sampled_at is not None and (upload_bytes is not None or download_bytes is not None):
+        has_active_instances = max(int(node["active_instances"]), active_counts.get(node["id"], 0)) > 0
+        if not has_active_instances:
+            upload_bytes = 0.0
+            download_bytes = 0.0
+            bandwidth_percent = 0.0
+            bandwidth_overloaded = False
+        elif sampled_at is not None and (upload_bytes is not None or download_bytes is not None):
             peak_bps = max(upload_bytes or 0, download_bytes or 0) * 8
             bandwidth_percent_raw = peak_bps / (node["bandwidth_mbps"] * 1_000_000) * 100
             bandwidth_percent = min(100.0, bandwidth_percent_raw)
@@ -1020,7 +1049,7 @@ def provision_loop():
         threading.Event().wait(5)
 
 
-def page(mode="redeem", message="", csrf_token="", results=(), error=False, enrollment_error=None):
+def page(mode="redeem", message="", csrf_token="", results=(), error=False, enrollment_error=None, view="overview"):
     if mode != "admin":
         node_options = ()
         if mode == "redeem":
@@ -1032,12 +1061,18 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
 
     nodes = node_rows()
     with db_lock:
-        licenses = db.execute(
+        stored_licenses = db.execute(
             """select l.id,l.code_prefix,l.days,l.kind,l.status,i.node_id,i.address,i.expires_at,i.traffic_rx,i.traffic_tx,i.id,
-                      coalesce(i.container_name,left(i.container_id,12)),i.status
+                      coalesce(i.container_name,left(i.container_id,12)),i.status,l.code_encrypted
             from licenses l left join instances i on i.license_id=l.id
             order by l.created_at desc,l.id limit 300"""
         ).fetchall()
+        licenses = []
+        for row in stored_licenses:
+            code = decrypt_card_code(row[-1])
+            if row[-1] and code is None:
+                logging.error("Could not decrypt stored card code for license %s", row[0])
+            licenses.append((*row[:-1], code))
         node_counts = dict(db.execute(
             "select node_id,count(*) from instances where status in ('creating','active','paused') group by node_id"
         ).fetchall())
@@ -1047,7 +1082,7 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
         migrations = db.execute("""select id,instance_id,source_node_id,node_id,phase,status,attempts,created_at
             from jobs where job_type='migrate'
             order by (status in ('pending','running','cleanup','needs_attention')) desc,created_at desc limit 50""").fetchall()
-    return admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error, migrations)
+    return admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error, migrations, view)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1094,7 +1129,9 @@ class Handler(BaseHTTPRequestHandler):
             csrf_token = sessions.get(session, "")
         if not csrf_token:
             return self.send_page(page("login", "请先登录"), 403)
-        return self.send_page(page("admin", message, csrf_token, error=status >= 400, enrollment_error=enrollment_error), status)
+        return_to = getattr(self, "admin_return_path", "/admin")
+        view = ADMIN_ROUTE_VIEWS.get(return_to, "overview")
+        return self.send_page(page("admin", message, csrf_token, error=status >= 400, enrollment_error=enrollment_error, view=view), status)
 
     def csrf_valid(self, form):
         session = self.token_from_cookie()
@@ -1196,14 +1233,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_page(page(mode, results=results))
         if self.path == "/renew":
             return self.send_page(page("renew"))
-        if self.path == "/admin":
+        admin_view = ADMIN_ROUTE_VIEWS.get(urlsplit(self.path).path)
+        if admin_view:
             if not self.is_admin():
                 return self.send_page(page("login"))
             token = self.token_from_cookie()
             notice = ADMIN_NOTICES.pop(token, "")
             with session_lock:
                 csrf_token = sessions.get(token, "")
-            return self.send_page(page("admin", notice, csrf_token))
+            return self.send_page(page("admin", notice, csrf_token, view=admin_view))
         return self.send_page(page())
 
     def do_POST(self):
@@ -1280,6 +1318,8 @@ class Handler(BaseHTTPRequestHandler):
                 logging.exception("Node enrollment failed")
                 return self.send_json(503, {"error":"node enrollment could not be saved"})
         form = self.read_form()
+        return_to = form.get("return_to", ["/admin"])[0]
+        self.admin_return_path = return_to if return_to in ADMIN_ROUTE_VIEWS else "/admin"
         if self.path == "/admin":
             if not self.is_admin():
                 supplied = form.get("password", [""])[0]
@@ -1539,8 +1579,8 @@ class Handler(BaseHTTPRequestHandler):
                 created_at = now_utc().isoformat(timespec="seconds")
                 with db_lock, db.transaction(), db.cursor() as cursor:
                     cursor.executemany(
-                        "insert into licenses(id,code_hash,code_prefix,days,kind,status,created_at) values(%s,%s,%s,%s,%s,'new',%s)",
-                        [(license_id, license_digest(raw), license_prefix(raw), days, kind, created_at)
+                        "insert into licenses(id,code_hash,code_prefix,code_encrypted,days,kind,status,created_at) values(%s,%s,%s,%s,%s,%s,'new',%s)",
+                        [(license_id, license_digest(raw), license_prefix(raw), encrypt_card_code(raw), days, kind, created_at)
                          for license_id, raw in issued],
                     )
                 return self.redirect_admin(f"卡密已生成（{count} 张，每张仅展示一次）\n" + "\n".join(raw for _, raw in issued))
@@ -1654,7 +1694,7 @@ class Handler(BaseHTTPRequestHandler):
                 sessions[token] = csrf_token
         ADMIN_NOTICES[token] = message
         self.send_response(303)
-        self.send_header("Location", "/admin")
+        self.send_header("Location", getattr(self, "admin_return_path", "/admin"))
         self.send_header("Set-Cookie", f"cluster_session={token}; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin; Max-Age=28800")
         self.end_headers()
 

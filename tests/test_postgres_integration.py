@@ -14,6 +14,7 @@ from pathlib import Path
 
 CLUSTER_DIR = Path(__file__).resolve().parents[1]
 RUN_POSTGRES_TESTS = os.environ.get("NEXORADAR_PG_INTEGRATION") == "1"
+from card_codes import decrypt as card_decrypt
 
 
 @unittest.skipUnless(RUN_POSTGRES_TESTS, "set NEXORADAR_PG_INTEGRATION=1 with PostgreSQL available")
@@ -296,7 +297,9 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
             with app.db_lock:
                 hashes = [app.license_digest(code) for code in codes]
                 rows = app.db.execute("select days,kind,status from licenses where code_hash=any(%s)", (hashes,)).fetchall()
+                encrypted = app.db.execute("select code_encrypted from licenses where code_hash=%s", (hashes[0],)).fetchone()[0]
             self.assertEqual(rows, [(14, "renewal", "new")] * 2)
+            self.assertEqual(card_decrypt(encrypted), codes[0])
 
             attempt = submit("/redeem", f"codes={codes[0]}".encode())
             token = attempt.response_headers["Location"].removeprefix("/redeem-result/")

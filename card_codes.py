@@ -1,9 +1,11 @@
 """Card-code normalization and keyed digest used by the controller and importers."""
+import base64
 import hashlib
 import hmac
 import os
 import secrets
 import string
+from cryptography.fernet import Fernet, InvalidToken
 
 
 HASH_KEY = os.environ.get("LICENSE_HASH_KEY", "")
@@ -11,6 +13,11 @@ CARD_PREFIXES = {"activation": "CRE", "renewal": "REN"}
 CARD_ALPHABET = string.ascii_uppercase + string.digits
 if len(HASH_KEY) < 32:
     raise ValueError("LICENSE_HASH_KEY must be a stable secret with at least 32 characters")
+
+_CARD_ENCRYPTION_KEY = base64.urlsafe_b64encode(
+    hmac.new(HASH_KEY.encode(), b"nexoradar-license-code-encryption-v1", hashlib.sha256).digest()
+)
+_CARD_CIPHER = Fernet(_CARD_ENCRYPTION_KEY)
 
 
 def normalize(code):
@@ -20,6 +27,19 @@ def normalize(code):
 def digest(code):
     normalized = normalize(code)
     return hmac.new(HASH_KEY.encode(), normalized.encode(), hashlib.sha256).hexdigest()
+
+
+def encrypt(code):
+    return _CARD_CIPHER.encrypt(normalize(code).encode()).decode("ascii")
+
+
+def decrypt(ciphertext):
+    if not ciphertext:
+        return None
+    try:
+        return _CARD_CIPHER.decrypt(ciphertext.encode("ascii")).decode("utf-8")
+    except (InvalidToken, UnicodeError):
+        return None
 
 
 def prefix(code):

@@ -44,9 +44,11 @@ class CustomerPageTests(unittest.TestCase):
         self.assertNotIn("tokyo.node.example.test", page)
         self.assertNotIn("node.example.test", page)
         self.assertIn("100 Mbps", page)
-        self.assertIn("21%", page)
-        self.assertIn("4 / 20", page)
-        self.assertIn("1.0 KiB/s", page)
+        self.assertIn("35.0%", page)
+        self.assertNotIn("21%", page)
+        self.assertNotIn("4 / 20", page)
+        self.assertNotIn("1.0 KiB/s", page)
+        self.assertNotIn("内存", page)
         self.assertIn("采样中", page)
 
     def test_redeem_page_keeps_card_lookup_available_without_nodes(self):
@@ -84,6 +86,7 @@ class CustomerPageTests(unittest.TestCase):
             csrf_token="csrf-value",
             message="",
             error=False,
+            view="nodes",
         )
 
         self.assertIn('<article class="node-record">', page)
@@ -94,31 +97,101 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("18.5%", page)
         self.assertNotIn("</form></td>", page)
 
-    def test_admin_license_list_selects_all_cards_and_shows_instance_controls(self):
+    def test_admin_pages_have_separate_navigation_and_profile_menu(self):
+        page = admin_page(
+            nodes=[],
+            node_counts={},
+            licenses=[],
+            license_counts={"used": 2, "new": 1},
+            is_healthy=lambda node: True,
+            csrf_token="csrf-value",
+            message="",
+            error=False,
+            view="cards",
+        )
+
+        self.assertIn('id="admin-page-cards"', page)
+        self.assertIn('href="/admin/licenses"', page)
+        self.assertIn('href="/admin/renewal-cards"', page)
+        self.assertIn('href="/admin/security"', page)
+        self.assertIn('class="profile-menu"', page)
+        self.assertIn('aria-expanded="false"', page)
+        self.assertIn("账户安全", page)
+        self.assertIn("退出登录", page)
+        self.assertIn("name='return_to' value='/admin/cards'", page)
+        self.assertNotIn('id="admin-page-nodes"', page)
+        self.assertNotIn('id="admin-page-enroll"', page)
+
+    def test_activation_license_list_shows_full_codes_controls_and_no_action_dash(self):
         page = admin_page(
             nodes=[],
             node_counts={},
             licenses=[
-                ("license-active", "CRE30XX", 30, "activation", "used", "node-a", "radar.example.test:24000", "2027-01-01T00:00:00+00:00", 0, 0, "instance-active", "nexoradar-24000", "active"),
-                ("license-paused", "CRE365X", 365, "activation", "used", "node-a", "radar.example.test:24001", "2027-01-01T00:00:00+00:00", 0, 0, "instance-paused", "nexoradar-24001", "paused"),
-                ("license-renewal", "REN30XX", 30, "renewal", "new", None, None, None, 0, 0, None, None, None),
+                ("license-active", "CRE30XX", 30, "activation", "used", "node-a", "radar.example.test:24000", "2027-01-01T00:00:00+00:00", 0, 0, "instance-active", "nexoradar-24000", "active", "CRE30AA-1111-2222-3333"),
+                ("license-paused", "CRE365B", 365, "activation", "used", "node-a", "radar.example.test:24001", "2027-01-01T00:00:00+00:00", 0, 0, "instance-paused", "nexoradar-24001", "paused", "CRE365B-AAAA-BBBB-CCCC"),
+                ("license-renewal", "REN30CC", 30, "renewal", "new", None, None, None, 0, 0, None, None, None, "REN30CC-DDDD-EEEE-FFFF"),
             ],
             license_counts={"used": 2, "new": 1},
             is_healthy=lambda node: True,
             csrf_token="csrf-value",
             message="",
             error=False,
+            view="licenses",
         )
 
-        self.assertEqual(page.count('name="license_ids"'), 3)
+        self.assertEqual(page.count('name="license_ids"'), 2)
+        self.assertIn('id="activation-license-table"', page)
         self.assertIn('id="delete-selected"', page)
-        self.assertIn("全选本页卡密", page)
+        self.assertIn("全选当前结果", page)
         self.assertIn('name="action" value="delete_selected"', page)
         self.assertIn('name="paused" value="1"', page)
         self.assertIn('name="paused" value="0"', page)
-        self.assertEqual(page.count('name="action" value="delete_license"'), 3)
+        self.assertEqual(page.count('name="action" value="delete_license"'), 2)
+        self.assertIn("CRE30AA-1111-2222-3333", page)
+        self.assertIn("CRE365B-AAAA-BBBB-CCCC", page)
+        self.assertIn('aria-label="复制完整卡密"', page)
+        self.assertNotIn("REN30CC-DDDD-EEEE-FFFF", page)
+        self.assertNotIn('data-label="操作">—', page)
+
+    def test_renewal_cards_have_an_independent_list(self):
+        page = admin_page(
+            nodes=[],
+            node_counts={},
+            licenses=[
+                ("license-renewal", "REN30CC", 30, "renewal", "new", None, None, None, 0, 0, None, None, None, "REN30CC-DDDD-EEEE-FFFF"),
+            ],
+            license_counts={"new": 1},
+            is_healthy=lambda node: True,
+            csrf_token="csrf-value",
+            message="",
+            error=False,
+            view="renewal-cards",
+        )
+
+        self.assertIn('id="renewal-license-table"', page)
+        self.assertIn("REN30CC-DDDD-EEEE-FFFF", page)
+        self.assertNotIn('id="activation-license-table"', page)
+        self.assertNotIn("CRE30", page)
+        self.assertEqual(page.count('name="license_ids"'), 1)
+        self.assertNotIn('data-label="操作">—', page)
+
+    def test_legacy_card_records_explain_missing_original_code(self):
+        page = admin_page(
+            nodes=[],
+            node_counts={},
+            licenses=[
+                ("legacy-license", "CRE30XX", 30, "activation", "new", None, None, None, 0, 0, None, None, None, None),
+            ],
+            license_counts={"new": 1},
+            is_healthy=lambda node: True,
+            csrf_token="csrf-value",
+            message="",
+            error=False,
+            view="licenses",
+        )
+
         self.assertIn("CRE30XX…", page)
-        self.assertIn("REN30XX…", page)
+        self.assertIn("旧卡密无法恢复", page)
 
 
 if __name__ == "__main__":

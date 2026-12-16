@@ -91,18 +91,6 @@ def result_cards(results):
     return f'<ol class="results" aria-label="处理结果">{"".join(cards)}</ol>{copy_all}'
 
 
-def rate_label(value):
-    if value is None:
-        return "采样中"
-    rate = max(0, float(value))
-    units = ("B/s", "KiB/s", "MiB/s", "GiB/s")
-    unit = 0
-    while rate >= 1024 and unit < len(units) - 1:
-        rate /= 1024
-        unit += 1
-    return f"{rate:.1f} {units[unit]}" if unit else f"{rate:.0f} {units[unit]}"
-
-
 def bandwidth_percent(node):
     value = node.get("bandwidth_percent")
     if value is None:
@@ -138,14 +126,7 @@ def node_load_label(percentage):
 
 def node_recommendation_load(node):
     percentage = bandwidth_percent(node)
-    memory = node.get("memory_usage")
-    if percentage is None or memory is None:
-        return math.inf
-    try:
-        memory = float(memory)
-    except (TypeError, ValueError):
-        return math.inf
-    return max(percentage, memory) if math.isfinite(memory) else math.inf
+    return percentage if percentage is not None else math.inf
 
 
 def redeem_node_picker(nodes):
@@ -162,16 +143,10 @@ def redeem_node_picker(nodes):
     for position, node in enumerate(ordered_nodes):
         node_id = escape(str(node["id"]), quote=True)
         name = escape(customer_node_name(node.get("name"), position))
-        active = int(node["active_instances"])
-        capacity = int(node["capacity"])
-        upload = escape(rate_label(node.get("upload_bytes_per_second")))
-        download = escape(rate_label(node.get("download_bytes_per_second")))
         percentage = bandwidth_percent(node)
         percent_label = "采样中" if percentage is None else f"{percentage:.1f}%"
         percent_width = 0 if percentage is None else min(100, percentage)
         capacity_label = "—" if not node.get("bandwidth_mbps") else f"{float(node['bandwidth_mbps']):g} Mbps"
-        memory = node.get("memory_usage")
-        memory_label = "采样中" if memory is None else f"{float(memory):.0f}%"
         state_label, state_class = node_load_label(percentage)
         overloaded = bool(node.get("bandwidth_overloaded"))
         if overloaded:
@@ -179,14 +154,12 @@ def redeem_node_picker(nodes):
             percent_label = "100%+"
         recommendation = '<span class="node-badge recommended">推荐</span>' if node["id"] == recommended_id else ""
         percent_data = "" if percentage is None else f"{percentage:.1f}"
-        memory_data = "" if memory is None else f"{float(memory):.1f}"
-        options.append(f"""<label class="node-option" data-node-id="{node_id}" data-bandwidth-percent="{percent_data}" data-bandwidth-overloaded="{str(overloaded).lower()}" data-memory-usage="{memory_data}" data-bandwidth-limit="{escape(capacity_label, quote=True)}" data-upload-rate="{upload}" data-download-rate="{download}" data-active="{active}" data-capacity="{capacity}" data-load-state="{state_class}" data-load-label="{state_label}">
+        options.append(f"""<label class="node-option" data-node-id="{node_id}" data-bandwidth-percent="{percent_data}" data-bandwidth-overloaded="{str(overloaded).lower()}" data-bandwidth-limit="{escape(capacity_label, quote=True)}" data-load-state="{state_class}" data-load-label="{state_label}">
           <input type="radio" name="node_id" value="{node_id}">
           <span class="node-option-content">
           <span class="node-card-header"><strong>{name}</strong><span class="node-badges">{recommendation}<span class="node-badge {state_class}">{state_label}</span></span></span>
             <span class="bandwidth-track" role="progressbar" aria-label="带宽占用" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{percent_width:.1f}"><span class="bandwidth-fill {state_class}" style="width:{percent_width:.1f}%"></span></span>
-            <span class="node-meter-values"><span>带宽 <strong>{percent_label}</strong> <small>/ {capacity_label}</small></span><span>内存 <strong>{memory_label}</strong></span></span>
-            <span class="node-card-footer"><span>↑ {upload} <span class="muted">·</span> ↓ {download}</span><span>实例 {active} / {capacity}</span></span>
+            <span class="node-meter-values"><span>带宽占用 <strong>{percent_label}</strong> <small>/ {capacity_label}</small></span></span>
           </span>
         </label>""")
     availability = "" if nodes else '<p class="node-empty" data-node-empty>暂时没有在线且有容量的节点</p>'
@@ -202,8 +175,7 @@ def redeem_node_picker(nodes):
       <div class="node-summary" id="node-summary" aria-live="polite">
         <div class="node-card-header"><strong id="node-summary-name">自动选择</strong><span class="node-badge auto" id="node-summary-status">自动</span></div>
         <div class="bandwidth-track" role="progressbar" aria-label="当前选择的带宽占用" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="bandwidth-fill idle" id="node-summary-fill" style="width:0%"></span></div>
-        <div class="node-meter-values"><span>带宽 <strong id="node-summary-percent">自动</strong> <small id="node-summary-limit"></small></span><span>内存 <strong id="node-summary-memory">—</strong></span></div>
-        <div class="node-card-footer"><span id="node-summary-rates">根据访问网络和节点负载分配</span><span id="node-summary-instances"></span></div>
+        <div class="node-meter-values"><span>带宽占用 <strong id="node-summary-percent">自动</strong> <small id="node-summary-limit"></small></span></div>
       </div>
       <div class="node-legend" aria-label="带宽负载说明"><span><i></i>空闲 &lt; 50%</span><span class="normal"><i></i>一般 50–80%</span><span class="busy"><i></i>繁忙 ≥ 80%</span></div>
       <small class="node-refresh-status" id="node-refresh-status">带宽信息每 15 秒刷新</small>
@@ -264,16 +236,36 @@ def renewal_fields():
     <label>续期卡密<input name="renewal_code" autocomplete="off" spellcheck="false" required></label>"""
 
 
-def table(title, headings, rows, empty, table_class=""):
+ADMIN_PAGE_PATHS = {
+    "overview": "/admin",
+    "nodes": "/admin/nodes",
+    "enroll": "/admin/enroll",
+    "cards": "/admin/cards",
+    "licenses": "/admin/licenses",
+    "renewal-cards": "/admin/renewal-cards",
+    "migrations": "/admin/migrations",
+    "renewal": "/admin/renew",
+    "security": "/admin/security",
+}
+
+
+def table(title, headings, rows, empty, table_class="", table_id=""):
     headers = "".join(f'<th scope="col">{heading}</th>' for heading in headings)
     if not rows:
         rows = [f'<tr data-empty><td class="empty" colspan="{len(headings)}">{empty}</td></tr>']
+    id_attribute = f' id="{escape(table_id, quote=True)}"' if table_id else ""
     return f"""<div class="table-wrap" tabindex="0" role="region" aria-label="{title}">
-      <table class="{table_class}"><thead><tr>{headers}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>"""
+      <table{id_attribute} class="{table_class}"><thead><tr>{headers}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>"""
 
 
-def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error=None, migrations=()):
-    csrf = f"<input type='hidden' name='csrf_token' value='{escape(csrf_token, quote=True)}'>"
+def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error=None, migrations=(), view="overview"):
+    if view not in ADMIN_PAGE_PATHS:
+        view = "overview"
+    return_path = ADMIN_PAGE_PATHS[view]
+    csrf = (
+        f"<input type='hidden' name='csrf_token' value='{escape(csrf_token, quote=True)}'>"
+        f"<input type='hidden' name='return_to' value='{escape(return_path, quote=True)}'>"
+    )
     values, invalid_field, error_message = enrollment_error or ({}, "", "")
 
     def enrollment_input(key, attributes="", default=""):
@@ -352,9 +344,10 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
           </div>
         </article>""")
 
-    license_rows = []
-    for license_id, prefix, days, kind, state, node_id, address, expires, traffic_rx, traffic_tx, instance_id, container_name, instance_state in licenses:
-        action = "—"
+    activation_rows = []
+    renewal_rows = []
+    for license_id, prefix, days, kind, state, node_id, address, expires, traffic_rx, traffic_tx, instance_id, container_name, instance_state, full_code in licenses:
+        action = ""
         if kind == "activation" and state in ("used", "expired") and node_id:
             action = f"""<form method='post' action='/admin'>{csrf}
               <input type="hidden" name="action" value="extend_instance">
@@ -385,151 +378,237 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
               <select name="target_node_id" aria-label="目标节点">{options}</select>
               <button class="secondary" data-confirm="迁移完成后客户需要使用新的域名和端口。提交迁移？">更换节点</button>
             </form>"""
-        action += f"""<form method='post' action='/admin'>{csrf}
-          <input type="hidden" name="action" value="delete_license">
-          <input type="hidden" name="license_id" value="{escape(license_id)}">
-          <button class="danger" data-confirm="删除卡密及其关联的雷达实例？此操作无法撤销。">删除</button>
-        </form>"""
         display_state = "paused" if kind == "activation" and state == "used" and instance_state == "paused" else state
         tone = {"new": "neutral", "used": "good", "creating": "warn", "paused": "warn"}.get(display_state, "bad")
-        traffic = (
-            f'<span data-instance-traffic="{escape(instance_id)}">等待采样</span>'
-            f'<small>累计 ↑ {traffic_tx} B · ↓ {traffic_rx} B</small>'
-            if instance_id and state == "used" and instance_state == "active" else "—"
-        )
-        license_rows.append(f"""<tr data-status="{escape(state)}">
-          <td data-label="选择"><input type="checkbox" name="license_ids" value="{escape(license_id)}" form="delete-selected" aria-label="选择此卡密"></td>
-          <th scope="row" class="mono" data-label="卡密">{escape(prefix)}…</th>
-          <td data-label="用途">{'续期' if kind == 'renewal' else '开通'}</td><td data-label="期限">{days} 天</td>
-          <td data-label="状态"><span class="state {tone}">{'已暂停' if display_state == 'paused' else escape(LICENSE_STATUS.get(state, state))}</span></td>
-          <td data-label="节点 / 容器">{escape(node_id or '—')}<small class="mono">{escape(container_name or '')}</small>{f'<small class="state {tone}">{"已暂停" if display_state == "paused" else "运行中" if instance_state == "active" else ""}</small>' if instance_state in ("active", "paused") else ''}</td><td class="mono" data-label="连接地址">{escape(address or '—')}</td>
-          <td data-label="到期时间（UTC+8）">{escape(display_time(expires))}</td><td class="mono" data-label="流量">{traffic}</td><td data-label="操作">{action}</td>
-        </tr>""")
+        code_id = f"card-code-{license_id}"
+        if full_code:
+            code_cell = f'''<div class="license-code"><code class="mono" id="{escape(code_id, quote=True)}">{escape(full_code)}</code><button type="button" class="secondary copy" data-copy="{escape(code_id, quote=True)}" aria-label="复制完整卡密">复制</button></div>'''
+        else:
+            code_cell = f'<span class="mono legacy-code" title="旧版本未保存可恢复的卡密原文">{escape(prefix)}…</span><small>旧卡密无法恢复</small>'
+        checkbox = f'<input type="checkbox" name="license_ids" value="{escape(license_id, quote=True)}" form="delete-selected" aria-label="选择此卡密">'
+        state_cell = f'<span class="state {tone}">{"已暂停" if display_state == "paused" else escape(LICENSE_STATUS.get(state, state))}</span>'
+        delete_form = f"""<form method='post' action='/admin'>{csrf}
+          <input type="hidden" name="action" value="delete_license">
+          <input type="hidden" name="license_id" value="{escape(license_id, quote=True)}">
+          <button class="danger" data-confirm="删除卡密及其关联的雷达实例？此操作无法撤销。">删除</button>
+        </form>"""
+        action += delete_form
+
+        if kind == "activation":
+            traffic = (
+                f'<span data-instance-traffic="{escape(instance_id, quote=True)}">等待采样</span>'
+                f'<small>累计 ↑ {traffic_tx} B · ↓ {traffic_rx} B</small>'
+                if instance_id and state == "used" and instance_state == "active" else "—"
+            )
+            instance_label = escape(node_id or "—")
+            if container_name:
+                instance_label += f'<small class="mono">{escape(container_name)}</small>'
+            if instance_state in ("active", "paused"):
+                instance_label += f'<small class="state {tone}">{"已暂停" if instance_state == "paused" else "运行中"}</small>'
+            activation_rows.append(f"""<tr data-kind="activation" data-status="{escape(state)}">
+              <td data-label="选择">{checkbox}</td>
+              <th scope="row" data-label="卡密">{code_cell}</th>
+              <td data-label="期限">{days} 天</td>
+              <td data-label="状态">{state_cell}</td>
+              <td data-label="雷达实例">{instance_label}</td>
+              <td class="mono" data-label="连接地址">{escape(address or "—")}</td>
+              <td data-label="到期时间（UTC+8）">{escape(display_time(expires))}</td>
+              <td class="mono" data-label="流量">{traffic}</td>
+              <td data-label="操作">{action}</td>
+            </tr>""")
+        else:
+            renewal_rows.append(f"""<tr data-kind="renewal" data-status="{escape(state)}">
+              <td data-label="选择">{checkbox}</td>
+              <th scope="row" data-label="卡密">{code_cell}</th>
+              <td data-label="期限">{days} 天</td>
+              <td data-label="状态">{state_cell}</td>
+              <td data-label="操作">{action}</td>
+            </tr>""")
 
     node_contents = "".join(node_rows) or '<p class="empty panel">尚未接入雷达节点</p>'
     nodes_table = f'<div class="node-record-list">{node_contents}</div>'
-    license_headings = ["选择", "卡密", "用途", "期限", "状态", "节点 / 容器", "连接地址", "到期时间（UTC+8）", "流量", "操作"]
-    for column in (1, 3, 4, 5, 6, 7):
-        license_headings[column] = f'<button class="secondary" type="button" data-sort="{column}">{license_headings[column]}</button>'
-    licenses_table = table("卡密与实例", license_headings, license_rows, "暂无卡密记录", "license-table")
+    activation_headings = ["选择", "卡密", "期限", "状态", "雷达实例", "连接地址", "到期时间（UTC+8）", "流量", "操作"]
+    for column in (1, 2, 3, 4, 5, 6):
+        activation_headings[column] = f'<button class="secondary" type="button" data-sort="{column}">{activation_headings[column]}</button>'
+    renewal_headings = ["选择", "续费卡密", "期限", "状态", "操作"]
+    for column in (1, 2, 3):
+        renewal_headings[column] = f'<button class="secondary" type="button" data-sort="{column}">{renewal_headings[column]}</button>'
+    activation_table = table("开通卡密与雷达实例", activation_headings, activation_rows, "暂无开通卡密", "license-table", "activation-license-table")
+    renewal_table = table("续费卡密", renewal_headings, renewal_rows, "暂无续费卡密", "license-table", "renewal-license-table")
     migrations_table = migration_table(migrations, csrf)
     status_options = "".join(f'<option value="{state}">{label}</option>' for state, label in LICENSE_STATUS.items())
+    activation_count = sum(1 for row in licenses if row[3] == "activation")
+    renewal_count = len(licenses) - activation_count
+
+    overview_content = f"""
+      <div class="page-heading"><div><p class="eyebrow">集群运行</p><h1>运行总览</h1><p class="page-description">节点健康、实例容量与卡密使用情况</p></div><a class="secondary button" href="/admin">刷新数据</a></div>
+      {notice(message, error)}
+      <div class="overview-data">
+        <div class="topology">
+          <div class="topology-end"><span class="topology-mark" aria-hidden="true"></span><span>中央控制器</span></div>
+          <span class="topology-line" aria-hidden="true"></span>
+          <div class="topology-end"><strong>{online} <small>/ {len(nodes)}</small></strong><span>节点在线</span></div>
+        </div>
+        <dl class="metrics">
+          <div><dt>实例 / 登记容量</dt><dd>{occupied} <small>/ {capacity}</small></dd></div>
+          <div><dt>卡密 · 已使用</dt><dd>{license_counts.get('used', 0)}</dd></div>
+          <div><dt>卡密 · 未使用</dt><dd>{license_counts.get('new', 0)}</dd></div>
+        </dl>
+      </div>
+      <div class="page-actions"><a class="secondary button" href="/admin/nodes">查看节点</a><a class="button" href="/admin/cards">生成卡密</a></div>"""
+
+    nodes_content = f"""
+      <div class="page-heading"><div><p class="eyebrow">基础设施</p><h1>雷达节点</h1><p class="page-description">节点运行状态、连接地址与资源上限</p></div><a class="button" href="/admin/enroll">接入节点</a></div>
+      {notice(message, error)}
+      {nodes_table}"""
+
+    enroll_content = f"""
+      <div class="page-heading"><div><p class="eyebrow">基础设施</p><h1>接入节点</h1><p class="page-description">配置节点参数并生成一次性安装命令</p></div></div>
+      {notice(message, error)}
+      <form class="panel" method='post' action='/admin'>{csrf}
+        <input type="hidden" name="action" value="enroll">
+        {enrollment_notice}
+        <div class="form-grid">
+          <label>节点 ID{enrollment_input('node_id', 'required pattern="[A-Za-z0-9_&#92;-]+"')}</label>
+          <label>节点名称{enrollment_input('name', 'required')}</label>
+          <label>节点域名或公网地址{enrollment_input('public_ip', 'placeholder="例如 hk1.ld.852079.xyz" required')}</label>
+          <label>控制 API 地址{enrollment_input('api_url', 'type="url" placeholder="http://10.8.0.2:8081 或 https://hk1-api.example.com" required')}</label>
+          <label>实例容量{enrollment_input('capacity', 'type="number" min="1" max="10000"', '100')}</label>
+          <label>带宽上限（Mbps）{enrollment_input('bandwidth_mbps', 'type="number" min="1" max="100000" required', '100')}</label>
+          <label>端口起点{enrollment_input('port_min', 'type="number" min="9000" max="25000"', '9000')}</label>
+          <label>端口终点{enrollment_input('port_max', 'type="number" min="9000" max="25000"', '25000')}</label>
+          <label>客户端 IP/CIDR{enrollment_input('client_cidrs', 'placeholder="可选，多个网段用逗号分隔"')}</label>
+        </div>
+        <div class="form-actions"><button>生成接入命令</button><p class="helper">私网填写 HTTP 地址。公网 HTTPS 域名会在节点上自动安装 Caddy，需先解析到节点并开放 TCP 80、443。面板服务器兼作节点时可用 Docker 网关地址。</p></div>
+      </form>"""
+
+    cards_content = f"""
+      <div class="page-heading"><div><p class="eyebrow">卡密</p><h1>生成卡密</h1><p class="page-description">生成开通或续费凭证，卡密会加密保存在管理记录中</p></div></div>
+      {notice(message, error)}
+      <form class="panel issue-form" method='post' action='/admin'>{csrf}
+        <input type="hidden" name="action" value="generate">
+        <div class="form-grid issue-grid">
+          <label>卡密用途<select name="kind"><option value="activation">开通</option><option value="renewal">续期</option></select></label>
+          <label>生成数量<input name="count" type="number" min="1" max="100" value="1"></label>
+          <label>有效天数<input name="days" type="number" min="1" max="3650" value="30"></label>
+        </div>
+        <p class="helper card-format-help">首组包含用途与天数，后三组为各 4 位大写字母或数字。开通示例 CRE30XX-XXXX-XXXX-XXXX，续期示例 REN30XX-XXXX-XXXX-XXXX。</p>
+        <div class="form-actions"><button>生成卡密</button></div>
+      </form>"""
+
+    def license_list_content(title, count, cards_table):
+        return f"""
+          <div class="page-heading"><div><p class="eyebrow">卡密管理</p><h1>{title}</h1><p class="page-description">{count} 张记录，开通后会关联雷达实例与到期时间</p></div><a class="secondary button" href="{return_path}">刷新列表</a></div>
+          {notice(message, error)}
+          <div class="filters" hidden>
+            <label>搜索记录<input id="license-search" type="search" placeholder="卡密、节点或连接地址"></label>
+            <label>状态<select id="license-status"><option value="">全部状态</option>{status_options}</select></label>
+          </div>
+          <form id="delete-selected" method="post" action="/admin" hidden>{csrf}
+            <input type="hidden" name="action" value="delete_selected">
+            <label><input id="select-page" type="checkbox"> 全选当前结果</label>
+            <button type="submit" class="danger" disabled>删除所选</button>
+            <span class="helper" id="license-count" aria-live="polite">显示 {count} 张</span>
+          </form>
+          {cards_table}
+          <p class="helper" id="no-matches" hidden>没有符合条件的记录</p>"""
+
+    activation_content = f"""
+      {license_list_content('开通卡密与实例', activation_count, activation_table)}"""
+    renewal_cards_content = f"""
+      {license_list_content('续费卡密', renewal_count, renewal_table)}"""
+
+    migrations_content = f"""
+      <div class="page-heading"><div><p class="eyebrow">实例调度</p><h1>迁移任务</h1><p class="page-description">节点切换与容器清理任务</p></div><a class="secondary button" href="/admin/migrations">刷新任务</a></div>
+      {notice(message, error)}
+      {migrations_table}"""
+
+    renewal_content = f"""
+      <div class="page-heading"><div><p class="eyebrow">实例管理</p><h1>续期实例</h1><p class="page-description">按卡密 ID 延长实例服务时间</p></div></div>
+      {notice(message, error)}
+      <form class="panel renewal-form" method='post' action='/admin/renew'>{csrf}
+        <div class="form-grid renewal-grid">
+          <label>开通卡密 ID<input name="license_id" autocomplete="off" required></label>
+          <label>续期天数<input name="days" type="number" min="1" max="3650" value="30" required></label>
+        </div>
+        <div class="form-actions"><button>提交续期</button><p class="helper">有效实例从原到期时间延长，已到期实例从恢复时间起算</p></div>
+      </form>"""
+
+    security_content = f"""
+      <div class="page-heading"><div><p class="eyebrow">管理员账户</p><h1>账户安全</h1><p class="page-description">更新管理员登录密码</p></div></div>
+      {notice(message, error)}
+      <form class="panel password-form" method='post' action='/admin'>{csrf}
+        <input type="hidden" name="action" value="change_admin_password">
+        <div class="form-grid password-grid">
+          <label>当前密码<input name="current_password" type="password" autocomplete="current-password" required></label>
+          <label>新密码<input name="new_password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required></label>
+          <label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required></label>
+        </div>
+        <div class="form-actions"><button>更新密码</button><p class="helper">新密码至少 12 个字符。更新后其他管理员会话将退出。</p></div>
+      </form>"""
+
+    page_content = {
+        "overview": overview_content,
+        "nodes": nodes_content,
+        "enroll": enroll_content,
+        "cards": cards_content,
+        "licenses": activation_content,
+        "renewal-cards": renewal_cards_content,
+        "migrations": migrations_content,
+        "renewal": renewal_content,
+        "security": security_content,
+    }[view]
+    page_titles = {
+        "overview": "运行总览",
+        "nodes": "雷达节点",
+        "enroll": "接入节点",
+        "cards": "生成卡密",
+        "licenses": "开通卡密",
+        "renewal-cards": "续费卡密",
+        "migrations": "迁移任务",
+        "renewal": "续期实例",
+        "security": "账户安全",
+    }
+    nav_links = (
+        ("overview", "运行总览"),
+        ("nodes", "雷达节点"),
+        ("enroll", "接入节点"),
+        ("cards", "生成卡密"),
+        ("licenses", "开通卡密"),
+        ("renewal-cards", "续费卡密"),
+        ("migrations", "迁移任务"),
+        ("renewal", "续期实例"),
+        ("security", "账户安全"),
+    )
+    nav_items = []
+    for key, label in nav_links:
+        current = ' aria-current="page"' if key == view else ""
+        nav_items.append(f'<a href="{ADMIN_PAGE_PATHS[key]}"{current}>{label}</a>')
+    nav = "".join(nav_items)
     return document("集群控制台", f"""
     <div class="console">
       <aside class="sidebar">
-        {BRAND}
-        <nav aria-label="控制台导航">
-          <a href="#overview" aria-current="location">运行总览</a>
-          <a href="#nodes">雷达节点</a>
-          <a href="#enroll">接入节点</a>
-          <a href="#issue-codes">生成卡密</a>
-          <a href="#licenses">卡密与实例</a>
-          <a href="#migrations">迁移任务</a>
-          <a href="#renewal">续期实例</a>
-          <a href="#security">账户安全</a>
-        </nav>
+        <a class="brand brand-link" href="/admin"><span class="brand-mark" aria-hidden="true"></span><span>NexoRadar</span></a>
+        <p class="sidebar-label">管理</p>
+        <nav aria-label="控制台导航">{nav}</nav>
       </aside>
       <div class="workspace">
         <header class="topbar">
-          <span>集群控制台</span>
-          <a class="secondary button" href="#security">修改密码</a>
-          <form method='post' action='/admin/logout'>{csrf}<button class="secondary">退出登录</button></form>
+          <div class="topbar-context"><span>集群控制台</span><strong>{page_titles[view]}</strong></div>
+          <div class="profile-menu">
+            <button class="profile-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="profile-dropdown">
+              <span class="profile-avatar" aria-hidden="true">管</span><span>管理员</span>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="profile-dropdown" id="profile-dropdown">
+              <p class="profile-dropdown-label">管理员账户</p>
+              <a href="/admin/security">账户安全</a>
+              <form method="post" action="/admin/logout">{csrf}<button class="profile-logout" type="submit">退出登录</button></form>
+            </div>
+          </div>
         </header>
-        <main class="workspace-body">
-          <section id="overview" class="overview">
-            <div class="heading"><div><p class="eyebrow">集群运行</p><h1>运行概览</h1></div><a class="secondary button" href="/admin">刷新数据</a></div>
-            {notice(message, error)}
-            <div class="overview-data">
-              <div class="topology">
-                <div class="topology-end"><span class="topology-mark" aria-hidden="true"></span><span>中央控制器</span></div>
-                <span class="topology-line" aria-hidden="true"></span>
-                <div class="topology-end"><strong>{online} <small>/ {len(nodes)}</small></strong><span>节点在线</span></div>
-              </div>
-              <dl class="metrics">
-                <div><dt>实例 / 登记容量</dt><dd>{occupied} <small>/ {capacity}</small></dd></div>
-                <div><dt>卡密 · 已使用</dt><dd>{license_counts.get('used', 0)}</dd></div>
-                <div><dt>卡密 · 未使用</dt><dd>{license_counts.get('new', 0)}</dd></div>
-              </dl>
-            </div>
-          </section>
-          <section id="nodes" class="section">
-            <div class="heading"><h2>雷达节点</h2><a href="#enroll">接入节点 ↓</a></div>
-            {nodes_table}
-          </section>
-          <section id="enroll" class="section">
-            <div class="heading"><h2>接入节点</h2></div>
-            <form class="panel" method='post' action='/admin'>{csrf}
-              <input type="hidden" name="action" value="enroll">
-              {enrollment_notice}
-              <div class="form-grid">
-                <label>节点 ID{enrollment_input('node_id', 'required pattern="[A-Za-z0-9_&#92;-]+"')}</label>
-                <label>节点名称{enrollment_input('name', 'required')}</label>
-                <label>节点域名或公网地址{enrollment_input('public_ip', 'placeholder="例如 hk1.ld.852079.xyz" required')}</label>
-                <label>控制 API 地址{enrollment_input('api_url', 'type="url" placeholder="http://10.8.0.2:8081 或 https://hk1-api.example.com" required')}</label>
-                <label>实例容量{enrollment_input('capacity', 'type="number" min="1" max="10000"', '100')}</label>
-                <label>带宽上限（Mbps）{enrollment_input('bandwidth_mbps', 'type="number" min="1" max="100000" required', '100')}</label>
-                <label>端口起点{enrollment_input('port_min', 'type="number" min="9000" max="25000"', '9000')}</label>
-                <label>端口终点{enrollment_input('port_max', 'type="number" min="9000" max="25000"', '25000')}</label>
-                <label>客户端 IP/CIDR{enrollment_input('client_cidrs', 'placeholder="可选，多个网段用逗号分隔"')}</label>
-              </div>
-              <div class="form-actions"><button>生成接入命令</button><p class="helper">私网填写 HTTP 地址。公网 HTTPS 域名会在节点上自动安装 Caddy，需先解析到节点并开放 TCP 80、443。面板服务器兼作节点时可用 Docker 网关地址。</p></div>
-            </form>
-          </section>
-          <section id="issue-codes" class="section">
-            <div class="heading"><h2>生成卡密</h2></div>
-            <form class="panel" method='post' action='/admin'>{csrf}
-              <input type="hidden" name="action" value="generate">
-              <div class="form-grid issue-grid">
-                <label>卡密用途<select name="kind"><option value="activation">开通</option><option value="renewal">续期</option></select></label>
-                <label>生成数量<input name="count" type="number" min="1" max="100" value="1"></label>
-                <label>有效天数<input name="days" type="number" min="1" max="3650" value="30"></label>
-              </div>
-              <p class="helper card-format-help">卡密格式为首组类别+天数+随机补位，后面三组各 4 位大写字母或数字。开通示例 CRE30XX-XXXX-XXXX-XXXX，续期示例 REN30XX-XXXX-XXXX-XXXX。</p>
-              <div class="form-actions"><button>生成卡密</button></div>
-            </form>
-          </section>
-          <section id="licenses" class="section">
-            <div class="heading"><h2>卡密与实例</h2><a class="secondary button" href="/admin#licenses">刷新列表</a></div>
-            <div class="filters" hidden>
-              <label>搜索记录<input id="license-search" type="search" placeholder="卡密、节点或连接地址"></label>
-              <label>状态<select id="license-status"><option value="">全部状态</option>{status_options}</select></label>
-            </div>
-            <form id="delete-selected" method="post" action="/admin" hidden>{csrf}
-              <input type="hidden" name="action" value="delete_selected">
-              <label><input id="select-page" type="checkbox"> 全选本页卡密</label>
-              <button type="submit" class="danger" disabled>删除所选</button>
-              <span class="helper" id="license-count" aria-live="polite">最近 {len(licenses)} 条</span>
-            </form>
-            {licenses_table}
-            <p class="helper" id="no-matches" hidden>没有符合条件的记录</p>
-          </section>
-          <section id="migrations" class="section">
-            <div class="heading"><h2>迁移任务</h2><a href="/admin#migrations">刷新任务</a></div>
-            {migrations_table}
-          </section>
-          <section id="renewal" class="section">
-            <div class="heading"><h2>续期实例</h2></div>
-            <form class="panel" method='post' action='/admin/renew'>{csrf}
-            <div class="form-grid renewal-grid">
-              <label>原开通卡密 ID<input name="license_id" autocomplete="off" required></label>
-              <label>续期天数<input name="days" type="number" min="1" max="3650" value="30" required></label>
-            </div>
-              <div class="form-actions"><button>提交续期</button><p class="helper">有效实例从原到期时间延长，已到期实例从恢复时间起算</p></div>
-            </form>
-          </section>
-          <section id="security" class="section">
-            <div class="heading"><h2>账户安全</h2></div>
-            <form class="panel password-form" method='post' action='/admin'>
-              {csrf}
-              <input type="hidden" name="action" value="change_admin_password">
-              <div class="form-grid password-grid">
-                <label>当前密码<input name="current_password" type="password" autocomplete="current-password" required></label>
-                <label>新密码<input name="new_password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required></label>
-                <label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required></label>
-              </div>
-              <div class="form-actions"><button>更新管理员密码</button><p class="helper">新密码至少 12 个字符。更新后其他管理员会话将退出。</p></div>
-            </form>
-          </section>
+        <main class="workspace-body" id="admin-page-{view}">
+          {page_content}
         </main>
       </div>
     </div>""")
@@ -541,7 +620,7 @@ def migration_table(migrations, csrf):
               "succeeded": "已完成", "cancelled": "已取消", "interrupted": "旧版任务已中断", "failed": "失败"}
     rows = []
     for job_id, instance_id, source, target, phase, status, attempts, created in migrations:
-        retry = "—"
+        retry = ""
         if status == "needs_attention":
             retry = f"""<form method='post' action='/admin'>{csrf}
                 <input type="hidden" name="action" value="retry_migration">
@@ -555,14 +634,45 @@ def migration_table(migrations, csrf):
 
 
 SCRIPT = """<script>
-const activeSection = () => {
-  for (const link of document.querySelectorAll('.sidebar nav a')) {
-    if (link.hash === (location.hash || '#overview')) link.setAttribute('aria-current', 'location');
-    else link.removeAttribute('aria-current');
-  }
-};
-window.addEventListener('hashchange', activeSection);
-activeSection();
+const profileMenu = document.querySelector('.profile-menu');
+if (profileMenu) {
+  const trigger = profileMenu.querySelector('.profile-trigger');
+  const setExpanded = expanded => trigger.setAttribute('aria-expanded', String(expanded));
+  trigger.addEventListener('click', () => {
+    const open = profileMenu.classList.toggle('is-open');
+    profileMenu.classList.toggle('is-dismissed', !open);
+    setExpanded(open);
+  });
+  profileMenu.addEventListener('mouseenter', () => {
+    profileMenu.classList.remove('is-dismissed');
+    setExpanded(true);
+  });
+  profileMenu.addEventListener('mouseleave', () => {
+    if (!profileMenu.classList.contains('is-open')) setExpanded(false);
+  });
+  profileMenu.addEventListener('focusin', () => {
+    profileMenu.classList.remove('is-dismissed');
+    setExpanded(true);
+  });
+  profileMenu.addEventListener('focusout', event => {
+    if (!profileMenu.contains(event.relatedTarget) && !profileMenu.classList.contains('is-open')) setExpanded(false);
+  });
+  document.addEventListener('click', event => {
+    if (!profileMenu.contains(event.target)) {
+      profileMenu.classList.remove('is-open');
+      profileMenu.classList.add('is-dismissed');
+      setExpanded(false);
+    }
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && profileMenu.classList.contains('is-open')) {
+      profileMenu.classList.remove('is-open');
+      profileMenu.classList.add('is-dismissed');
+      setExpanded(false);
+      trigger.focus();
+    }
+  });
+}
 
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-confirm]');
@@ -572,7 +682,8 @@ document.addEventListener('click', event => {
 const search = document.querySelector('#license-search');
 if (search) {
   const status = document.querySelector('#license-status');
-  const rows = [...document.querySelectorAll('#licenses tr[data-status]')];
+  const tables = [...document.querySelectorAll('.license-table')];
+  const rows = tables.flatMap(table => [...table.querySelectorAll('tr[data-status]')]);
   const bulk = document.querySelector('#delete-selected');
   const selectPage = document.querySelector('#select-page');
   const boxes = rows.flatMap(row => [...row.querySelectorAll('input[name=license_ids]')]);
@@ -611,20 +722,21 @@ if (search) {
   search.addEventListener('input', filterRows);
   status.addEventListener('change', filterRows);
   syncSelection();
-  const sortButtons = [...document.querySelectorAll('#licenses [data-sort]')];
-  for (const button of sortButtons) {
+  for (const button of document.querySelectorAll('.license-table [data-sort]')) {
     button.addEventListener('click', () => {
-      if (!rows.length) return;
+      const table = button.closest('table');
+      const tableRows = [...table.querySelectorAll('tbody tr[data-status]')];
+      if (!tableRows.length) return;
       const column = Number(button.dataset.sort);
       const heading = button.closest('th');
       const ascending = heading.getAttribute('aria-sort') !== 'ascending';
-      sortButtons.forEach(item => item.closest('th').removeAttribute('aria-sort'));
+      table.querySelectorAll('[data-sort]').forEach(item => item.closest('th').removeAttribute('aria-sort'));
       heading.setAttribute('aria-sort', ascending ? 'ascending' : 'descending');
-      const body = rows[0].parentElement;
-      rows.sort((a, b) => a.cells[column].textContent.trim().localeCompare(
+      const body = table.tBodies[0];
+      tableRows.sort((a, b) => a.cells[column].textContent.trim().localeCompare(
         b.cells[column].textContent.trim(), 'zh-CN', {numeric: true},
       ) * (ascending ? 1 : -1));
-      body.append(...rows);
+      body.append(...tableRows);
     });
   }
 }
@@ -669,22 +781,8 @@ if (redeemNodeList) {
   const summaryFill = document.querySelector('#node-summary-fill');
   const summaryPercent = document.querySelector('#node-summary-percent');
   const summaryLimit = document.querySelector('#node-summary-limit');
-  const summaryMemory = document.querySelector('#node-summary-memory');
-  const summaryRates = document.querySelector('#node-summary-rates');
-  const summaryInstances = document.querySelector('#node-summary-instances');
   let nodeRefreshTimer = null;
   let refreshingNodes = false;
-  const bytesPerSecond = value => {
-    if (value == null || !Number.isFinite(Number(value))) return '采样中';
-    const units = ['B/s', 'KiB/s', 'MiB/s', 'GiB/s'];
-    let rate = Math.max(0, Number(value));
-    let unit = 0;
-    while (rate >= 1024 && unit < units.length - 1) {
-      rate /= 1024;
-      unit++;
-    }
-    return rate.toFixed(unit ? 1 : 0) + ' ' + units[unit];
-  };
   const nodePercentage = node => {
     if (node.bandwidth_percent != null && Number.isFinite(Number(node.bandwidth_percent))) {
       return Math.max(0, Number(node.bandwidth_percent));
@@ -696,12 +794,7 @@ if (redeemNodeList) {
     const value = Math.max(upload, download) * 8 / (capacity * 1000000) * 100;
     return Number.isFinite(value) ? Math.max(0, value) : null;
   };
-  const nodeRecommendationLoad = node => {
-    const bandwidth = nodePercentage(node);
-    const memory = Number(node.memory_usage);
-    return bandwidth == null || node.memory_usage == null || !Number.isFinite(memory)
-      ? Infinity : Math.max(bandwidth, memory);
-  };
+  const nodeRecommendationLoad = node => nodePercentage(node) ?? Infinity;
   const nodeStatus = percentage => percentage == null
     ? ['采样中', 'pending']
     : percentage >= 80 ? ['繁忙', 'busy']
@@ -735,20 +828,12 @@ if (redeemNodeList) {
     const overloaded = Boolean(value.bandwidth_overloaded);
     let [stateLabel, stateClass] = value.id ? nodeStatus(percentage) : ['自动', 'auto'];
     if (overloaded) [stateLabel, stateClass] = ['超载', 'busy'];
-    const memory = value.memory_usage == null ? '采样中' : Number(value.memory_usage).toFixed(0) + '%';
-    const upload = bytesPerSecond(value.upload_bytes_per_second);
-    const download = bytesPerSecond(value.download_bytes_per_second);
     const bandwidthLimit = value.bandwidth_mbps == null ? '—' : Number(value.bandwidth_mbps) + ' Mbps';
     if (value.id) {
       option.dataset.nodeId = value.id;
       option.dataset.bandwidthPercent = percentage == null ? '' : percentage.toFixed(1);
       option.dataset.bandwidthOverloaded = String(overloaded);
-      option.dataset.memoryUsage = value.memory_usage == null ? '' : Number(value.memory_usage).toFixed(1);
       option.dataset.bandwidthLimit = bandwidthLimit;
-      option.dataset.uploadRate = upload;
-      option.dataset.downloadRate = download;
-      option.dataset.active = String(Number(value.active_instances) || 0);
-      option.dataset.capacity = String(Number(value.capacity) || 0);
       option.dataset.loadState = stateClass;
       option.dataset.loadLabel = stateLabel;
     }
@@ -792,21 +877,8 @@ if (redeemNodeList) {
       const bandwidthCap = document.createElement('small');
       bandwidthCap.textContent = ' / ' + bandwidthLimit;
       bandwidth.append(bandwidthValue, bandwidthCap);
-      const memoryValue = document.createElement('span');
-      memoryValue.append(document.createTextNode('内存 '));
-      const memoryStrong = document.createElement('strong');
-      memoryStrong.textContent = memory;
-      memoryValue.append(memoryStrong);
-      values.append(bandwidth, memoryValue);
+      values.append(bandwidth);
       content.append(values);
-      const footer = document.createElement('span');
-      footer.className = 'node-card-footer';
-      const rates = document.createElement('span');
-      rates.textContent = '↑ ' + upload + ' · ↓ ' + download;
-      const instances = document.createElement('span');
-      instances.textContent = '实例 ' + (Number(value.active_instances) || 0) + ' / ' + (Number(value.capacity) || 0);
-      footer.append(rates, instances);
-      content.append(footer);
     } else {
       const hint = document.createElement('small');
       hint.className = 'node-auto-help';
@@ -827,9 +899,6 @@ if (redeemNodeList) {
       summaryFill.style.width = '0%';
       summaryPercent.textContent = '自动';
       summaryLimit.textContent = '';
-      summaryMemory.textContent = '—';
-      summaryRates.textContent = '根据访问网络和节点负载分配';
-      summaryInstances.textContent = '';
       return;
     }
     const percentage = option.dataset.bandwidthPercent === '' ? null : Number(option.dataset.bandwidthPercent);
@@ -842,9 +911,6 @@ if (redeemNodeList) {
     summaryFill.style.width = (percentage == null ? 0 : Math.min(100, percentage)) + '%';
     summaryPercent.textContent = overloaded ? '100%+' : percentage == null ? '采样中' : percentage.toFixed(1) + '%';
     summaryLimit.textContent = ' / ' + option.dataset.bandwidthLimit;
-    summaryMemory.textContent = option.dataset.memoryUsage === '' ? '采样中' : Number(option.dataset.memoryUsage).toFixed(0) + '%';
-    summaryRates.textContent = '↑ ' + option.dataset.uploadRate + ' · ↓ ' + option.dataset.downloadRate;
-    summaryInstances.textContent = '实例 ' + option.dataset.active + ' / ' + option.dataset.capacity;
   }
   redeemNodeList.addEventListener('change', updateNodeSummary);
   async function refreshRedeemNodes() {

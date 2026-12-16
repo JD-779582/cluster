@@ -85,6 +85,7 @@ class FakeDatabase:
         self.sched_instance_counts = []
         self.sched_migration_counts = []
         self.node_traffic_rows = []
+        self.active_traffic_counts = []
         self.transaction_count = 0
         self.connection_context_exits = 0
 
@@ -140,6 +141,8 @@ class FakeDatabase:
             return FakeResult(rows=self.sched_migration_counts)
         if query.startswith("select node_id,sum(traffic_upload_rate)"):
             return FakeResult(rows=self.node_traffic_rows)
+        if query.startswith("select node_id,count(*) from instances where node_id=any"):
+            return FakeResult(rows=self.active_traffic_counts)
         if query.startswith("update nodes set last_seen"):
             self.active_instances = params[1]
             return FakeResult()
@@ -520,6 +523,25 @@ class ControllerApiTests(unittest.TestCase):
             sampling_option = app.redeem_node_options()[0]
         self.assertIsNone(sampling_option["bandwidth_percent"])
 
+    def test_idle_node_reports_zero_bandwidth_instead_of_sampling(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        stamp = app.now_utc().isoformat(timespec="seconds")
+        node = {
+            "id": "idle", "name": "Idle node", "public_host": "idle.example.test",
+            "public_ip": "198.51.100.20", "api_url": "http://10.0.0.20:8081",
+            "enabled": 1, "state": "online", "last_seen": stamp, "api_ok": True,
+            "api_checked_at": stamp, "memory_usage": 19, "disk_usage": 30,
+            "capacity": 300, "bandwidth_mbps": 600, "active_instances": 0, "client_cidrs": [],
+        }
+        with unittest.mock.patch.object(app, "node_rows", return_value=[node]):
+            option = app.redeem_node_options()[0]
+
+        self.assertEqual(option["active_instances"], 0)
+        self.assertEqual(option["bandwidth_percent"], 0.0)
+        self.assertEqual(option["upload_bytes_per_second"], 0.0)
+        self.assertEqual(option["download_bytes_per_second"], 0.0)
+
     def test_bandwidth_schema_migrates_existing_nodes_to_100_mbps(self):
         statements = self.initial_database.statements
         self.assertTrue(any(
@@ -528,6 +550,10 @@ class ControllerApiTests(unittest.TestCase):
         ))
         self.assertTrue(any(
             "alter table enrollment_tokens add column if not exists bandwidth_mbps integer not null default 100" in query.lower()
+            for query in statements
+        ))
+        self.assertTrue(any(
+            "alter table licenses add column if not exists code_encrypted text" in query.lower()
             for query in statements
         ))
 
@@ -814,7 +840,7 @@ class ControllerApiTests(unittest.TestCase):
         app.db = FakeDatabase()
         app.sessions["enroll-session"] = "enroll-csrf"
         values = {
-            "action": "enroll", "csrf_token": "enroll-csrf", "node_id": "node-a",
+            "action": "enroll", "csrf_token": "enroll-csrf", "return_to": "/admin/enroll", "node_id": "node-a",
             "name": "Node A", "public_ip": "node.example.test", "api_url": "http://node.example.test:8081",
         }
         for fields, invalid_field in (
@@ -840,15 +866,20 @@ class ControllerApiTests(unittest.TestCase):
         app = self.controller
         app.db = FakeDatabase()
         app.sessions["page-session"] = "session-csrf-token"
-        page = app.page("admin", csrf_token=app.sessions["page-session"])
+        page = app.page("admin", csrf_token=app.sessions["page-session"], view="security")
         forms = re.findall(r"<form\b[^>]*method='post'[^>]*>(.*?)</form>", page, re.DOTALL)
         self.assertGreater(len(forms), 0)
         for form in forms:
             self.assertEqual(form.count("name='csrf_token' value='session-csrf-token'"), 1)
-        self.assertIn('id="security"', page)
+        self.assertIn('id="admin-page-security"', page)
         self.assertIn('name="current_password"', page)
         self.assertIn('name="new_password"', page)
         self.assertIn('name="confirm_password"', page)
+
+        overview = app.page("admin", csrf_token=app.sessions["page-session"], view="overview")
+        self.assertNotIn('name="current_password"', overview)
+        self.assertIn('href="/admin/nodes"', overview)
+        self.assertIn('href="/admin/licenses"', overview)
 
     def test_node_domain_edit_updates_existing_addresses_without_editing_agent_url(self):
         app = self.controller

@@ -6,7 +6,7 @@ import uuid
 import psycopg
 from psycopg import sql
 
-from card_codes import digest as card_digest, prefix as card_prefix
+from card_codes import decrypt as card_decrypt, digest as card_digest, prefix as card_prefix
 from migrate_plaintext_cards import migrate
 
 
@@ -55,6 +55,8 @@ class PlaintextCardMigrationTests(unittest.TestCase):
                     connection.execute("select code_hash,code_prefix from licenses").fetchone(),
                     (card_digest("secret-card-code"), card_prefix("secret-card-code")),
                 )
+                encrypted_code = connection.execute("select code_encrypted from licenses").fetchone()[0]
+                self.assertEqual(card_decrypt(encrypted_code), "secret-card-code")
                 license_id = connection.execute("select id from licenses").fetchone()[0]
                 self.assertEqual(connection.execute("select license_id from instances").fetchone(), (license_id,))
                 self.assertEqual(connection.execute("select license_id from jobs").fetchone(), (license_id,))

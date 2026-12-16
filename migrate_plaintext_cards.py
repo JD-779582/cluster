@@ -8,7 +8,7 @@ import secrets
 from pathlib import Path
 
 import psycopg
-from card_codes import digest, prefix
+from card_codes import digest, encrypt, prefix
 
 
 def hmac_file(path, key):
@@ -65,6 +65,7 @@ def migrate():
             connection.execute("alter table licenses add column if not exists id text")
             connection.execute("alter table licenses add column if not exists code_hash text")
             connection.execute("alter table licenses add column if not exists code_prefix text")
+            connection.execute("alter table licenses add column if not exists code_encrypted text")
             rows = connection.execute("select code from licenses for update").fetchall()
             seen = set()
             for (raw_code,) in rows:
@@ -73,8 +74,8 @@ def migrate():
                     raise ValueError("Duplicate card digest found, migration aborted")
                 seen.add(code_hash)
                 connection.execute(
-                    "update licenses set id=coalesce(id,%s),code_hash=%s,code_prefix=%s where code=%s",
-                    (secrets.token_hex(16), code_hash, prefix(raw_code), raw_code),
+                    "update licenses set id=coalesce(id,%s),code_hash=%s,code_prefix=%s,code_encrypted=%s where code=%s",
+                    (secrets.token_hex(16), code_hash, prefix(raw_code), encrypt(raw_code), raw_code),
                 )
             connection.execute("alter table instances add column if not exists license_id text")
             connection.execute(
