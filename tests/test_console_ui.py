@@ -154,6 +154,9 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn('aria-label="复制完整卡密"', page)
         self.assertNotIn("REN30CC-DDDD-EEEE-FFFF", page)
         self.assertNotIn('data-label="操作">—', page)
+        self.assertIn('.license-table td[data-label="操作"] { white-space: nowrap; }', page)
+        self.assertIn("flex-wrap: nowrap; align-items: center; gap: 6px", page)
+        self.assertIn('.license-table td[data-label="流量"] small { display: inline;', page)
 
     def test_renewal_cards_have_an_independent_list(self):
         page = admin_page(

@@ -181,8 +181,10 @@ td button { min-height: 36px; padding: 4px 12px; }
 td.empty { padding: 28px 16px; color: var(--muted); text-align: center; }
 th small, td small { display: block; margin-top: 4px; }
 .license-table th:first-child, .license-table td:first-child { width: 48px; }
-.license-table th:last-child, .license-table td:last-child { white-space: normal; }
-.license-table td[data-label="操作"] form { display: inline-flex; flex-wrap: wrap; gap: 6px; margin: 2px 4px 2px 0; }
+.license-table th:last-child, .license-table td:last-child { white-space: nowrap; }
+.license-table td[data-label="雷达实例"] small, .license-table td[data-label="流量"] small { display: inline; margin-block-start: 0; margin-inline-start: 8px; }
+.license-table td[data-label="操作"] { white-space: nowrap; }
+.license-table td[data-label="操作"] form { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 6px; margin: 0 4px 0 0; vertical-align: middle; }
 .license-table td[data-label="操作"] input[type="number"] { width: 72px; min-height: 36px; }
 .license-table td[data-label="操作"] select { width: auto; min-width: 120px; min-height: 36px; }
 .license-table th[data-sort] { padding: 8px; }
