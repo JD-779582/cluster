@@ -121,6 +121,8 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("name='return_to' value='/admin/cards'", page)
         self.assertNotIn('id="admin-page-nodes"', page)
         self.assertNotIn('id="admin-page-enroll"', page)
+        self.assertIn(".workspace { min-width: 0; }", page)
+        self.assertIn(".workspace-body { width: min(100%, 1520px); min-width: 0;", page)
 
     def test_activation_license_list_shows_full_codes_controls_and_no_action_dash(self):
         page = admin_page(
