@@ -1076,9 +1076,17 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
         node_counts = dict(db.execute(
             "select node_id,count(*) from instances where status in ('creating','active','paused') group by node_id"
         ).fetchall())
-        license_counts = dict(db.execute(
-            "select status,count(*) from licenses where status in ('new','used') group by status"
-        ).fetchall())
+        valid_instance_count, unused_license_count = db.execute(
+            """select
+                (select count(*) from licenses l join instances i on i.license_id=l.id
+                 where l.kind='activation' and l.status='used' and i.status in ('active','paused')
+                   and i.expires_at::timestamptz > now()),
+                (select count(*) from licenses where status='new')"""
+        ).fetchone()
+        license_counts = {
+            "valid_instances": valid_instance_count,
+            "new": unused_license_count,
+        }
         migrations = db.execute("""select id,instance_id,source_node_id,node_id,phase,status,attempts,created_at
             from jobs where job_type='migrate'
             order by (status in ('pending','running','cleanup','needs_attention')) desc,created_at desc limit 50""").fetchall()

@@ -86,6 +86,7 @@ class FakeDatabase:
         self.sched_migration_counts = []
         self.node_traffic_rows = []
         self.active_traffic_counts = []
+        self.overview_counts = (1, 2)
         self.transaction_count = 0
         self.connection_context_exits = 0
 
@@ -143,6 +144,8 @@ class FakeDatabase:
             return FakeResult(rows=self.node_traffic_rows)
         if query.startswith("select node_id,count(*) from instances where node_id=any"):
             return FakeResult(rows=self.active_traffic_counts)
+        if " ".join(query.lower().split()).startswith("select (select count(*) from licenses l join instances i on i.license_id=l.id"):
+            return FakeResult(self.overview_counts)
         if query.startswith("update nodes set last_seen"):
             self.active_instances = params[1]
             return FakeResult()
@@ -885,11 +888,16 @@ class ControllerApiTests(unittest.TestCase):
         app = self.controller
         app.db = FakeDatabase()
 
-        app.page("admin", csrf_token="session-csrf-token", view="overview")
+        page = app.page("admin", csrf_token="session-csrf-token", view="overview")
 
-        count_queries = [query.lower() for query in app.db.statements if "count(*) from licenses" in query.lower()]
-        self.assertEqual(len(count_queries), 1)
-        self.assertIn("where status in ('new','used')", count_queries[0])
+        count_query = next(" ".join(query.lower().split()) for query in app.db.statements if " ".join(query.lower().split()).startswith("select (select count(*) from licenses l join instances i"))
+        self.assertIn("l.kind='activation'", count_query)
+        self.assertIn("i.status in ('active','paused')", count_query)
+        self.assertIn("i.expires_at::timestamptz > now()", count_query)
+        self.assertIn("(select count(*) from licenses where status='new')", count_query)
+        self.assertIn("<dt>有效实例</dt><dd>1</dd>", page)
+        self.assertIn("<dt>未使用卡密</dt><dd>2</dd>", page)
+        self.assertNotIn("卡密 · 已使用", page)
 
     def test_node_domain_edit_updates_existing_addresses_without_editing_agent_url(self):
         app = self.controller

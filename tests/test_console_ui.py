@@ -138,6 +138,18 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("firstGroup + '-XXXX-XXXX-XXXX'", page)
         self.assertIn('class="issue-format"', page)
 
+    def test_overview_uses_valid_instances_instead_of_total_used_license_codes(self):
+        page = admin_page(
+            nodes=[], node_counts=[], licenses=[],
+            license_counts={"valid_instances": 1, "new": 2},
+            is_healthy=lambda node: True, csrf_token="csrf-value", message="", error=False,
+            view="overview",
+        )
+
+        self.assertIn("<dt>有效实例</dt><dd>1</dd>", page)
+        self.assertIn("<dt>未使用卡密</dt><dd>2</dd>", page)
+        self.assertNotIn("卡密 · 已使用", page)
+
     def test_activation_license_list_shows_full_codes_controls_and_no_action_dash(self):
         page = admin_page(
             nodes=[],

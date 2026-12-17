@@ -449,8 +449,8 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         </div>
         <dl class="metrics">
           <div><dt>实例 / 登记容量</dt><dd>{occupied} <small>/ {capacity}</small></dd></div>
-          <div><dt>卡密 · 已使用</dt><dd>{license_counts.get('used', 0)}</dd></div>
-          <div><dt>卡密 · 未使用</dt><dd>{license_counts.get('new', 0)}</dd></div>
+          <div><dt>有效实例</dt><dd>{license_counts.get('valid_instances', 0)}</dd></div>
+          <div><dt>未使用卡密</dt><dd>{license_counts.get('new', 0)}</dd></div>
         </dl>
       </div>
       <div class="page-actions"><a class="secondary button" href="/admin/nodes">查看节点</a><a class="button" href="/admin/cards">生成卡密</a></div>"""
