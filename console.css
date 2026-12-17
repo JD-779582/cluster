@@ -434,3 +434,237 @@ th small, td small { display: block; margin-top: 4px; }
   .connection-details { grid-template-columns: minmax(0, 1fr); }
   .connection-details > div:last-child { grid-column: auto; }
 }
+
+/* Central admin interface, adapted from the data-dense admin style. */
+.console {
+  --canvas: #f5f7fa;
+  --surface: #ffffff;
+  --raised: #f1f5f9;
+  --line: #e2e8f0;
+  --ink: #0f172a;
+  --secondary: #475569;
+  --muted: #64748b;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --good: #15803d;
+  --good-soft: #f0fdf4;
+  --warn: #a16207;
+  --warn-soft: #fffbeb;
+  --bad: #dc2626;
+  --bad-soft: #fef2f2;
+  --radius-control: 6px;
+  --radius-card: 8px;
+  --radius-panel: 8px;
+  grid-template-columns: 232px minmax(0, 1fr);
+  min-height: 100vh;
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.console h1 { font-size: 24px; line-height: 1.25; font-weight: 500; }
+.console h2 { font-size: 16px; line-height: 1.35; font-weight: 500; }
+.console h3 { font-size: 14px; line-height: 1.4; font-weight: 500; }
+.console .muted,
+.console .helper,
+.console small { font-size: 12px; }
+.console .mono { font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.console .sidebar {
+  width: auto;
+  padding: 16px 12px;
+  color: var(--secondary);
+  background: var(--surface);
+  border-inline-end: 1px solid var(--line);
+}
+.console .sidebar .brand { padding: 4px 8px 20px; color: var(--ink); font-size: 16px; }
+.console .sidebar .brand-mark { color: var(--accent); }
+.console .sidebar-label { margin: 12px 8px 6px; color: var(--muted); font-size: 10px; }
+.console .sidebar nav { gap: 2px; }
+.console .sidebar nav a {
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--secondary);
+  font-size: 13px;
+  transition: color 140ms ease-out, background-color 140ms ease-out, border-color 140ms ease-out;
+}
+.console .sidebar nav a:hover { color: var(--ink); background: var(--raised); }
+.console .sidebar nav a[aria-current="page"] {
+  color: #1d4ed8;
+  background: #eff6ff;
+  border-color: #dbeafe;
+  box-shadow: inset 2px 0 #3b82f6;
+}
+
+.console .topbar {
+  min-height: 56px;
+  padding: 8px 24px;
+  background: rgba(255, 255, 255, .96);
+  border-bottom-color: var(--line);
+}
+.console .topbar-context { gap: 8px; }
+.console .topbar-context > span { font-size: 12px; }
+.console .topbar-context > strong { font-size: 13px; }
+.console .profile-trigger { min-height: 34px; padding: 3px 8px 3px 4px; font-size: 12px; }
+.console .profile-avatar { width: 24px; height: 24px; color: #1d4ed8; background: #dbeafe; border-radius: 5px; font-size: 12px; }
+.console .profile-dropdown { border-radius: 8px; box-shadow: 0 4px 12px rgba(15, 23, 42, .08); }
+.console .profile-dropdown a,
+.console .profile-logout { min-height: 34px; font-size: 12px; }
+
+.console .workspace-body { width: min(100%, 1600px); padding: 24px 24px 40px; }
+.console .page-heading { gap: 16px; margin-bottom: 16px; }
+.console .page-heading > div { gap: 4px; }
+.console .page-heading .eyebrow { color: var(--muted); font-size: 11px; }
+.console .page-description { color: var(--secondary); font-size: 12px; }
+.console .heading { gap: 12px; margin-bottom: 12px; }
+
+.console button,
+.console .button {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.console button:hover,
+.console .button:hover { transform: none; }
+.console .secondary,
+.console .danger { background: var(--surface); border-color: var(--line); }
+.console .secondary:hover { background: var(--raised); border-color: #cbd5e1; }
+.console .danger { color: var(--bad); }
+.console .danger:hover { color: #fff; background: var(--bad); border-color: var(--bad); }
+.console label { gap: 5px; color: var(--secondary); font-size: 12px; font-weight: 500; }
+.console input,
+.console select,
+.console textarea {
+  min-height: 36px;
+  padding: 6px 9px;
+  border-color: #cbd5e1;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.console input[type="checkbox"],
+.console input[type="radio"] { width: 16px; min-height: 16px; }
+.console input:focus,
+.console select:focus,
+.console textarea:focus { box-shadow: 0 0 0 2px #dbeafe; }
+
+.console .overview-data,
+.console .panel,
+.console .node-record {
+  background: var(--surface);
+  border-color: var(--line);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+}
+.console .overview-data { grid-template-columns: minmax(200px, .7fr) minmax(0, 2.3fr); }
+.console .topology { gap: 10px; padding: 14px 16px; color: var(--secondary); background: #f8fafc; }
+.console .topology-end { gap: 2px; font-size: 11px; }
+.console .topology-end:last-child strong { color: var(--good); font-size: 22px; }
+.console .topology-end strong,
+.console .metrics dd,
+.console .node-record-metrics dd {
+  font-family: "IBM Plex Mono", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.console .topology-line { background: #cbd5e1; }
+.console .topology-mark { width: 18px; height: 14px; margin: 6px; border-color: #64748b; box-shadow: inset 0 -3px #e2e8f0; }
+.console .metrics div { padding: 12px 14px; }
+.console .metrics dt { color: var(--muted); font-size: 11px; }
+.console .metrics dd { margin-top: 4px; font-size: 21px; }
+.console .metrics dd small { color: var(--muted); font-size: 12px; }
+.console .page-actions { gap: 6px; margin-top: 12px; }
+.console .panel { padding: 16px; }
+.console .form-grid { gap: 12px; }
+.console .issue-form { max-width: 1040px; gap: 16px; padding: 18px; }
+.console .issue-layout { gap: 16px; }
+.console .issue-controls { gap: 16px; }
+.console .issue-kind { gap: 8px; }
+.console .issue-kind-option { min-height: 60px; padding: 10px; border-radius: 6px; }
+.console .issue-values { gap: 12px; }
+.console .issue-format { gap: 8px; padding: 14px; border-radius: 8px; }
+.console .issue-format code { font-size: 15px; }
+.console .issue-submit { gap: 10px; padding-top: 12px; }
+.console .form-actions { gap: 10px; margin-top: 12px; }
+.console .notice { margin: 8px 0; padding: 9px 12px; border-radius: 6px; }
+.console .notice.alert { border-color: #fecaca; }
+.console #admin-page-enroll .notice { margin-bottom: 12px; }
+
+.console .table-wrap {
+  overflow-x: auto;
+  border-color: var(--line);
+  border-radius: 6px;
+  overscroll-behavior-x: contain;
+}
+.console table { font-size: 12px; line-height: 1.4; }
+.console th,
+.console td { padding: 6px 10px; border-bottom-color: var(--line); }
+.console thead th {
+  background: #f8fafc;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  text-transform: uppercase;
+}
+.console tbody tr:hover,
+.console tbody tr:focus-within { background: #f8fafc; }
+.console td button { min-height: 28px; padding: 3px 8px; font-size: 11px; }
+.console td.empty { padding: 20px 12px; }
+.console .license-table th,
+.console .license-table td { padding: 5px 7px; }
+.console .license-table th[data-sort] { padding: 4px 7px; }
+.console .license-table th[data-sort] button { min-height: 26px; font-size: 11px; }
+.console .license-table td[data-label="操作"] form { gap: 2px; font-size: 10px; }
+.console .license-table td[data-label="操作"] button { min-height: 26px; padding: 3px 5px; font-size: 10px; }
+.console .license-table td[data-label="操作"] input[type="number"] { min-height: 26px; }
+.console .license-code { gap: 4px; }
+.console .license-code code { font-size: 11px; }
+.console .license-table td[data-label="期限"],
+.console .license-table td[data-label="到期时间（UTC+8）"] { font-family: "IBM Plex Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
+.console .license-code .copy { min-height: 26px; padding: 3px 5px; font-size: 10px; }
+.console .state { gap: 5px; font-size: 11px; }
+.console .state::before { width: 6px; height: 6px; }
+.console .filters { gap: 8px; margin-bottom: 8px; }
+.console #delete-selected { gap: 8px; margin-bottom: 8px; }
+
+.console .node-record-list { gap: 8px; }
+.console .node-record { padding: 14px; }
+.console .node-record-heading { gap: 12px; padding-bottom: 10px; }
+.console .node-record-metrics { padding: 10px 0; }
+.console .node-record-metrics > div { padding-inline: 12px; }
+.console .node-record-metrics dt { font-size: 11px; }
+.console .node-record-controls { gap: 10px; padding-top: 10px; }
+.console .node-record-controls button { min-height: 34px; padding-inline: 8px; }
+.console .node-api { gap: 4px; font-size: 11px; }
+.console .node-bandwidth-input { gap: 5px; }
+
+@media (max-width: 900px) {
+  .console .workspace-body { padding: 20px 16px 32px; }
+  .console .overview-data { grid-template-columns: 1fr; }
+  .console .node-record-controls { gap: 8px; }
+}
+
+@media (max-width: 760px) {
+  .console { grid-template-columns: minmax(0, 1fr); }
+  .console .sidebar { width: auto; height: auto; padding: 10px 12px 8px; }
+  .console .sidebar .brand { padding: 0 0 8px; }
+  .console .sidebar nav a { min-height: 32px; padding: 5px 8px; }
+  .console .topbar { min-height: 48px; padding-inline: 12px; }
+  .console .workspace-body { padding: 16px 12px 28px; }
+}
+
+@media (max-width: 520px) {
+  .console h1 { font-size: 21px; }
+  .console .page-heading { gap: 8px; margin-bottom: 12px; }
+  .console .page-heading .button { min-height: 30px; padding-inline: 8px; font-size: 11px; }
+  .console .panel { padding: 12px; }
+  .console .issue-form { padding: 12px; }
+  .console .metrics div { padding: 10px 8px; }
+  .console .metrics dd { font-size: 18px; }
+  .console .node-record { padding: 12px; }
+}
