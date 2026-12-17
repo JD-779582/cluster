@@ -172,8 +172,11 @@ class CustomerPageTests(unittest.TestCase):
         page = customer_page("redeem", "", (), False)
 
         self.assertIn('class="customer-app-shell"', page)
-        self.assertIn('class="customer-sidebar"', page)
+        self.assertIn('class="customer-topbar"', page)
+        self.assertIn('class="customer-switch"', page)
         self.assertIn('class="customer-main"', page)
+        self.assertNotIn('class="customer-sidebar"', page)
+        self.assertIn("依次选择节点", page)
         self.assertIn('href="/renew"', page)
 
     def test_activation_license_list_shows_full_codes_controls_and_no_action_dash(self):

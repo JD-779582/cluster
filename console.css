@@ -745,23 +745,11 @@ th small, td small { display: block; margin-top: 4px; }
 .console .inline-control button { min-height: 28px; padding: 3px 6px; font-size: 10px; }
 .console .subtle { color: var(--muted); }
 
-.customer-app-shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; background: var(--canvas); color: var(--ink); }
-.customer-sidebar { position: sticky; top: 0; height: 100vh; padding: 16px 12px; background: var(--surface); border-inline-end: 1px solid var(--line); }
-.customer-sidebar .brand { gap: 8px; padding: 3px 7px 20px; color: var(--ink); font-size: 15px; font-weight: 600; }
-.customer-sidebar .brand-mark { width: 22px; height: 22px; flex-basis: 22px; color: var(--accent); }
-.customer-sidebar .brand-mark::before { inset: 4px; }
-.customer-sidebar .brand-mark::after { inset: 9px; }
-.customer-sidebar .sidebar-label { margin: 8px 8px 5px; color: var(--muted); font-size: 10px; font-weight: 600; }
-.customer-sidebar nav { display: grid; gap: 2px; }
-.customer-sidebar nav a { display: flex; min-height: 32px; align-items: center; padding: 5px 8px; border: 1px solid transparent; border-radius: 5px; color: var(--secondary); font-size: 12px; text-decoration: none; }
-.customer-sidebar nav a:hover { background: var(--raised); color: var(--ink); }
-.customer-sidebar nav a[aria-current="page"] { color: #1d4ed8; background: #eff6ff; border-color: #dbeafe; }
-.customer-workspace { min-width: 0; }
+.customer-app-shell { display: block; min-height: 100vh; background: var(--canvas); color: var(--ink); }
 .customer-topbar { display: flex; min-height: 48px; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 20px; background: var(--surface); border-bottom: 1px solid var(--line); color: var(--secondary); font-size: 12px; }
 .customer-topbar a { color: var(--secondary); font-size: 11px; text-decoration: none; }
 .customer-topbar a:hover { color: var(--accent); }
-.customer-main { width: 100%; margin: 0; padding: 20px 20px 40px; }
-.customer-main .breadcrumb { margin-bottom: 10px; }
+.customer-main { width: min(100% - 32px, 1160px); margin: 0 auto; padding: 20px 0 40px; }
 .customer-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .customer-page-heading > div { display: grid; gap: 4px; }
 .customer-page-heading h1 { font-size: 22px; }
@@ -784,7 +772,6 @@ th small, td small { display: block; margin-top: 4px; }
 .customer-form .redeem-layout { grid-template-columns: minmax(0, 1.15fr) minmax(280px, .85fr); gap: 10px; }
 .customer-form .node-picker { padding: 12px; }
 .customer-form .node-picker-title { font-size: 13px; }
-.customer-form .node-picker-heading { gap: 8px; }
 .customer-form .node-options { gap: 4px; max-height: 360px; }
 .customer-form .node-option { gap: 8px; padding: 8px; border-radius: 5px; }
 .customer-form .node-option-content { gap: 5px; }
@@ -797,6 +784,26 @@ th small, td small { display: block; margin-top: 4px; }
 .customer-form .redeem-code-panel { gap: 8px; padding: 12px; }
 .customer-form .redeem-code-panel h2 { font-size: 14px; }
 .customer-form .redeem-code-panel .helper { margin: 0; }
+.customer-topbar { justify-content: space-between; }
+.customer-topbar .brand { gap: 8px; color: var(--ink); font-size: 15px; font-weight: 600; }
+.customer-topbar .brand-mark { width: 22px; height: 22px; flex-basis: 22px; }
+.customer-topbar .brand-mark::before { inset: 4px; }
+.customer-topbar .brand-mark::after { inset: 9px; }
+.customer-switch { display: flex; align-items: center; gap: 2px; }
+.customer-topbar .customer-switch a { display: inline-flex; min-height: 30px; align-items: center; padding: 4px 10px; border: 1px solid transparent; border-radius: 4px; color: var(--secondary); font-size: 12px; text-decoration: none; }
+.customer-topbar .customer-switch a[aria-current="page"] { color: #1d4ed8; background: #eff6ff; border-color: #bfdbfe; }
+.customer-topbar .customer-admin-link { color: var(--secondary); font-size: 11px; text-decoration: none; }
+.customer-topbar .customer-admin-link:hover { color: var(--accent); }
+.customer-page-heading { margin-bottom: 12px; }
+.customer-page-heading p { color: var(--secondary); font-size: 12px; }
+.customer-form .flow-heading { display: flex; align-items: center; gap: 8px; }
+.customer-form .flow-heading > div { display: grid; gap: 2px; min-width: 0; }
+.flow-step { flex: 0 0 auto; color: #1d4ed8; font: 500 10px/1.2 "IBM Plex Mono", Consolas, monospace; }
+.customer-form .node-picker .flow-heading { justify-content: space-between; }
+.customer-form .node-picker .flow-heading > div { flex: 1 1 auto; }
+.customer-form .node-picker .flow-heading .node-refresh { flex: 0 0 auto; }
+.customer-form .redeem-code-panel .flow-heading { margin-bottom: 2px; }
+.customer-form .redeem-code-panel .flow-step { align-self: flex-start; padding-top: 2px; }
 .customer-form textarea { min-height: 130px; }
 .customer-form .renewal-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-width: 520px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 .customer-form .renewal-fields button { justify-self: start; }
@@ -832,13 +839,8 @@ th small, td small { display: block; margin-top: 4px; }
   .customer-form .redeem-layout { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
-  .customer-app-shell { grid-template-columns: minmax(0, 1fr); }
-  .customer-sidebar { position: sticky; z-index: 4; height: auto; padding: 9px 12px 7px; }
-  .customer-sidebar .brand { padding: 0 0 7px; }
-  .customer-sidebar nav { display: flex; gap: 2px; overflow-x: auto; white-space: nowrap; }
-  .customer-sidebar nav a { min-height: 30px; }
   .customer-topbar { min-height: 42px; padding-inline: 12px; }
-  .customer-main { padding: 16px 12px 28px; }
+  .customer-main { width: min(100% - 24px, 1160px); padding: 16px 0 28px; }
   .console .sidebar-kicker { display: none; }
   .console .sidebar-navigation { display: flex; gap: 8px; overflow-x: auto; white-space: nowrap; }
   .console .nav-group { display: flex; flex: 0 0 auto; gap: 4px; }
@@ -850,7 +852,9 @@ th small, td small { display: block; margin-top: 4px; }
   .console .admin-kpi > strong { font-size: 17px; }
   .console .table-toolbar { align-items: flex-start; flex-direction: column; }
   .console .toolbar-actions { width: 100%; }
-  .customer-main { padding-inline: 10px; }
+  .customer-topbar { flex-wrap: wrap; gap: 6px 8px; }
+  .customer-topbar .customer-switch { order: 3; flex-basis: 100%; border-top: 1px solid var(--line); padding-top: 5px; }
+  .customer-main { width: min(100% - 20px, 1160px); }
   .customer-page-heading h1 { font-size: 20px; }
   .customer-main .connection { align-items: flex-start; flex-direction: column; }
   .customer-main .connection-details { grid-template-columns: minmax(0, 1fr); }

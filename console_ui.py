@@ -164,8 +164,11 @@ def redeem_node_picker(nodes):
         </label>""")
     availability = "" if nodes else '<p class="node-empty" data-node-empty>暂时没有在线且有容量的节点</p>'
     return f"""<section class="node-picker" role="group" aria-labelledby="redeem-node-heading">
-      <h2 class="node-picker-title" id="redeem-node-heading">选择雷达节点</h2>
-      <div class="node-picker-heading"><p class="helper">按资源负载排序，推荐较空闲的节点</p><button type="button" class="secondary node-refresh" id="refresh-redeem-nodes">刷新资源</button></div>
+      <header class="flow-heading">
+        <span class="flow-step">步骤 1</span>
+        <div><h2 class="node-picker-title" id="redeem-node-heading">选择雷达节点</h2><p class="helper">可以自动选择，也可以手动选择节点</p></div>
+        <button type="button" class="secondary node-refresh" id="refresh-redeem-nodes">刷新资源</button>
+      </header>
       <div class="node-options" id="redeem-node-list" aria-live="polite">
         <label class="node-option node-auto"><input type="radio" name="node_id" value="" checked>
           <span class="node-option-content"><span class="node-card-header"><strong>自动选择</strong><span class="node-badge auto">自动</span></span><small class="node-auto-help">根据访问网络和节点负载分配</small></span>
@@ -198,6 +201,7 @@ def customer_page(mode, message, results, error, node_options=()):
     route = "/renew" if renewing else "/redeem"
     if renewing:
         fields = f"""<div class="renewal-fields">
+          <p class="helper">填写原开通卡密和续期卡密，再提交续期</p>
           {renewal_fields()}
           <button>确认续期</button>
         </div>"""
@@ -206,8 +210,10 @@ def customer_page(mode, message, results, error, node_options=()):
           <div class="redeem-layout">
             {redeem_node_picker(node_options)}
             <section class="redeem-code-panel" aria-labelledby="redeem-code-heading">
-              <div class="section-heading"><div><p class="eyebrow">开通服务</p><h2 id="redeem-code-heading">输入开通卡密</h2></div></div>
-              <p class="helper" id="code-help">支持一次提交多张卡密，每行一张</p>
+              <header class="flow-heading">
+                <span class="flow-step">步骤 2</span>
+                <div><h2 id="redeem-code-heading">输入开通卡密</h2><p class="helper" id="code-help">支持多张卡密，每行一张</p></div>
+              </header>
               <label for="redeem-codes">卡密</label>
               <textarea id="redeem-codes" name="codes" rows="5" autocomplete="off" spellcheck="false" placeholder="每行输入一张卡密" required aria-describedby="code-help"></textarea>
               <button>验证并开通</button>
@@ -216,26 +222,22 @@ def customer_page(mode, message, results, error, node_options=()):
     current_open = ' aria-current="page"' if not renewing else ""
     current_renew = ' aria-current="page"' if renewing else ""
     return document(title, f"""<div class="customer-app-shell">
-      <aside class="customer-sidebar">
+      <header class="customer-topbar">
         <a class="brand brand-link" href="/"><span class="brand-mark" aria-hidden="true"></span><span>NexoRadar</span></a>
-        <p class="sidebar-label">雷达服务</p>
-        <nav aria-label="雷达服务导航">
-          <a href="/"{current_open}>开通雷达</a>
-          <a href="/renew"{current_renew}>续期雷达</a>
+        <nav class="customer-switch" aria-label="服务类型">
+          <a href="/"{current_open}>开通</a>
+          <a href="/renew"{current_renew}>续期</a>
         </nav>
-      </aside>
-      <div class="customer-workspace">
-        <header class="customer-topbar"><span>共享雷达接入服务</span><a href="/admin">管理员登录</a></header>
-        <main class="customer-main">
-          <nav class="breadcrumb" aria-label="当前位置"><a href="/">雷达服务</a><span aria-hidden="true">/</span><span>{title}</span></nav>
-          <div class="customer-page-heading"><div><h1>{title}</h1><p>{"使用续期卡密延长现有雷达服务" if renewing else "选择雷达节点并提交卡密，开通后获取连接地址"}</p></div></div>
-          {notice(message, error)}
-          {result_cards(results)}
-          <form class="customer-form{' renewal-form' if renewing else ' redeem-form'}" method='post' action='{route}'>
-            {fields}
-          </form>
-        </main>
-      </div>
+        <a class="customer-admin-link" href="/admin">管理员登录</a>
+      </header>
+      <main class="customer-main">
+        <div class="customer-page-heading"><div><h1>{title}</h1><p>{"依次选择节点、输入卡密并提交，即可开通雷达" if not renewing else "输入原开通卡密和续期卡密，延长服务时间"}</p></div></div>
+        {notice(message, error)}
+        {result_cards(results)}
+        <form class="customer-form{' renewal-form' if renewing else ' redeem-form'}" method='post' action='{route}'>
+          {fields}
+        </form>
+      </main>
     </div>""")
 
 
