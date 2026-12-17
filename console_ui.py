@@ -197,6 +197,7 @@ def customer_page(mode, message, results, error, node_options=()):
         </main>""")
 
     renewing = mode == "renew"
+    available_node_count = len(node_options)
     title = "续期雷达" if renewing else "开通雷达"
     route = "/renew" if renewing else "/redeem"
     if renewing:
@@ -223,14 +224,29 @@ def customer_page(mode, message, results, error, node_options=()):
     current_renew = ' aria-current="page"' if renewing else ""
     return document(title, f"""<div class="customer-app-shell">
       <header class="customer-topbar">
-        <a class="brand brand-link" href="/"><span class="brand-mark" aria-hidden="true"></span><span>NexoRadar</span></a>
+        <div class="customer-topbar-inner">
+          <a class="brand brand-link" href="/"><span class="brand-mark" aria-hidden="true"></span><span>NexoRadar</span></a>
+          <span class="customer-brand-note">共享雷达接入服务</span>
+          <nav class="customer-switch" aria-label="服务类型">
+            <a href="/"{current_open}>开通雷达</a>
+            <a href="/renew"{current_renew}>续期雷达</a>
+          </nav>
+        </div>
       </header>
       <main class="customer-main">
-        <nav class="customer-switch" aria-label="服务类型">
-          <a href="/"{current_open}>开通雷达</a>
-          <a href="/renew"{current_renew}>续期雷达</a>
-        </nav>
-        <div class="customer-page-heading"><div><h1>{title}</h1><p>{"依次选择节点、输入卡密并提交，即可开通雷达" if not renewing else "输入原开通卡密和续期卡密，延长服务时间"}</p></div></div>
+        <section class="customer-intro" aria-label="服务说明">
+          <div class="customer-page-heading">
+            <div>
+              <p class="customer-overline">{"节点接入 / 开通" if not renewing else "服务管理 / 续期"}</p>
+              <h1>{title}</h1>
+              <p>{"依次选择节点，再提交卡密获取连接地址" if not renewing else "填写当前开通卡密与续期卡密，延长服务时间"}</p>
+            </div>
+            {f'<div class="customer-node-count"><strong>{available_node_count}</strong><span>个可选节点</span></div>' if not renewing else ''}
+          </div>
+          <ol class="customer-steps" aria-label="操作步骤">
+            {('<li><span>01</span><strong>选择节点</strong></li><li><span>02</span><strong>输入卡密</strong></li><li><span>03</span><strong>获取连接地址</strong></li>' if not renewing else '<li><span>01</span><strong>输入开通卡密</strong></li><li><span>02</span><strong>输入续期卡密</strong></li><li><span>03</span><strong>确认续期</strong></li>')}
+          </ol>
+        </section>
         {notice(message, error)}
         {result_cards(results)}
         <form class="customer-form{' renewal-form' if renewing else ' redeem-form'}" method='post' action='{route}'>
