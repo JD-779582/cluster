@@ -94,7 +94,7 @@ Compose 的可选基础设施变量如下。默认静态 IP 与网络子网需�
 
 节点需要 Linux、systemd、出站 HTTPS 和可从中央面板访问的节点 API。自动安装会尝试通过系统包管理器安装 Docker，必要时调用 Docker 官方安装脚本，并要求 Docker Engine API 1.44 或更新版本。管理员在 `/admin` 填写节点 ID、名称、公网连接地址、节点 API 地址、实例容量、带宽上限、端口范围和可选的客户端 IP/CIDR，然后在目标节点执行生成的一次性安装命令。带宽上限缺省为 100 Mbps，可按节点实际线路填写 1–100000 Mbps。已登记节点升级后也可直接在节点列表修改该值。旧数据库中的节点升级时会先按 100 Mbps 初始化，部署后应按实际线路容量核对。
 
-节点 API 默认监听 TCP 8081。推荐使用 WireGuard 等私网，让中央面板通过私网 HTTP 访问节点 API。填写私网 HTTP API 地址时，Agent 默认监听 `0.0.0.0:8081`，防火墙必须限制 8081 仅允许中央面板或 VPN 网段访问。填写公网 HTTPS API 域名时，一次性安装脚本会自动在节点 Docker 中启动 Caddy，将 80/443 代理到仅监听 `127.0.0.1:8081` 的 Agent。该 API 域名须在安装前解析到节点；公网 TCP 80、443 需开放，且不能被其他 Web 服务占用。Caddy 证书和 ACME 状态保存在 `nexoradar-node-caddy-data` 卷，配置保存在 `/opt/nexoradar-cluster-node/api-proxy/Caddyfile`。可通过 `CADDY_IMAGE` 环境变量指定该节点可访问的镜像。中央面板服务器兼作节点时，使用 Docker 网桥主机地址，例如 `http://172.30.0.1:8081`，安装脚本会跳过第二个 Caddy。雷达节点还需按端口范围开放客户访问端口。
+节点 API 默认监听 TCP 8081。推荐使用 WireGuard 等私网，让中央面板通过私网 HTTP 访问节点 API。填写私网 HTTP API 地址时，Agent 默认监听 `0.0.0.0:8081`，防火墙必须限制 8081 仅允许中央面板或 VPN 网段访问。填写公网 HTTPS API 域名时，一次性安装脚本会自动在节点 Docker 中启动 Caddy，将 80/443 代理到仅监听 `127.0.0.1:8081` 的 Agent。该 API 域名须在安装前解析到节点，公网 TCP 80、443 需开放，且不能被其他 Web 服务占用。节点代理配置强制使用 HTTP-01 证书校验，适用于 443 的 TLS-ALPN 被上游重置或拦截的线路。Caddy 证书和 ACME 状态保存在 `nexoradar-node-caddy-data` 卷，配置保存在 `/opt/nexoradar-cluster-node/api-proxy/Caddyfile`。可通过 `CADDY_IMAGE` 环境变量指定该节点可访问的镜像。中央面板服务器兼作节点时，使用 Docker 网桥主机地址，例如 `http://172.30.0.1:8081`，安装脚本会跳过第二个 Caddy。雷达节点还需按端口范围开放客户访问端口。
 
 接入命令按固定顺序包含中央面板 URL、注册码、节点 ID、节点名称、客户连接域名或 IP、节点控制 API URL。客户连接地址应解析到雷达节点。控制 API URL 也必须指向这台雷达节点的 Agent，例如私网 `http://10.8.0.2:8081` 或经过 HTTPS 代理的节点 API 地址，不能填写中央面板自身的域名。
 

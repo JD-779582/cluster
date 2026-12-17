@@ -180,7 +180,7 @@ PY
 
   install -d -m 0750 "$proxy_dir"
   expected_file="$(mktemp "$proxy_dir/Caddyfile.XXXXXX")"
-  printf '%s\n' "$node_api_host {" '    reverse_proxy 127.0.0.1:8081' '}' > "$expected_file"
+  printf '%s\n' "$node_api_host {" '    tls {' '        issuer acme {' '            disable_tlsalpn_challenge' '        }' '    }' '    reverse_proxy 127.0.0.1:8081' '}' > "$expected_file"
   chmod 0640 "$expected_file"
   if [[ -e "$caddyfile" ]] && ! cmp -s "$expected_file" "$caddyfile"; then
     if [[ "$existing_proxy" == "true" ]]; then
