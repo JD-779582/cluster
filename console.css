@@ -895,7 +895,7 @@ th small, td small { display: block; margin-top: 4px; }
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  width: min(100%, 1120px);
+  width: min(100%, 1280px);
   min-height: 46px;
   margin: 0 auto;
 }
@@ -905,7 +905,7 @@ th small, td small { display: block; margin-top: 4px; }
 .customer-topbar .brand-mark::after { inset: 9px; }
 .customer-brand-note { color: var(--customer-muted); font-size: 11px; }
 .customer-main {
-  width: min(100% - 40px, 1120px);
+  width: min(100% - 40px, 1280px);
   margin: 24px auto 0;
   padding: 24px 28px 28px;
   background: var(--customer-paper);
@@ -1090,6 +1090,17 @@ th small, td small { display: block; margin-top: 4px; }
 .customer-main .connection-details dt { font-size: 11px; }
 .customer-main .connection-details dd { gap: 5px; margin-top: 2px; font-size: 11px; }
 .customer-main .connection-details dd .copy { min-height: 28px; padding: 4px 7px; font-size: 10px; }
+.customer-output-guide {
+  margin-top: 16px;
+  padding: 12px 14px 0;
+  border-top: 1px solid var(--customer-line);
+}
+.customer-output-guide > p { margin-bottom: 8px; color: #40536e; font-size: 11px; font-weight: 500; }
+.customer-output-guide dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.customer-output-guide dl > div { display: grid; gap: 3px; padding: 0 14px; border-inline-start: 1px solid var(--customer-line); }
+.customer-output-guide dl > div:first-child { padding-inline-start: 0; border-inline-start: 0; }
+.customer-output-guide dt { color: var(--customer-muted); font-size: 10px; }
+.customer-output-guide dd { color: var(--customer-ink); font: 11px/1.4 "IBM Plex Mono", Consolas, monospace; }
 
 @media (max-width: 900px) {
   .console .workspace-body { padding: 20px 16px 32px; }
@@ -1148,6 +1159,10 @@ th small, td small { display: block; margin-top: 4px; }
   .customer-main .connection-details { grid-template-columns: minmax(0, 1fr); }
   .customer-main .connection-details > div:last-child { grid-column: auto; }
   .customer-main .connection strong { overflow-wrap: anywhere; }
+  .customer-output-guide { padding: 10px 0 0; }
+  .customer-output-guide dl { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .customer-output-guide dl > div,
+  .customer-output-guide dl > div:first-child { padding: 0; border: 0; }
   .auth-shell { padding-top: 32px; }
   .auth-card { padding: 14px; }
 }

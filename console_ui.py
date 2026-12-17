@@ -252,6 +252,14 @@ def customer_page(mode, message, results, error, node_options=()):
         <form class="customer-form{' renewal-form' if renewing else ' redeem-form'}" method='post' action='{route}'>
           {fields}
         </form>
+        {'''<section class="customer-output-guide" aria-label="兑换后获得的连接信息">
+          <p>兑换成功后显示</p>
+          <dl>
+            <div><dt>服务器地址</dt><dd>域名或 IP</dd></div>
+            <div><dt>端口</dt><dd>服务端口</dd></div>
+            <div><dt>雷达地址</dt><dd>服务器地址:端口</dd></div>
+          </dl>
+        </section>''' if not renewing and not results else ''}
       </main>
     </div>""")
 
