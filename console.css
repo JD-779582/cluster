@@ -160,8 +160,23 @@ textarea { resize: vertical; min-height: 144px; }
 .page-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
 .panel { padding: 24px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); }
 .form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 16px; }
-.issue-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.card-format-help { margin-top: 12px; }
+.issue-form { display: grid; gap: 24px; max-width: 960px; padding: 28px; }
+.issue-layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(260px, .75fr); align-items: stretch; gap: 24px; }
+.issue-controls { display: grid; align-content: start; gap: 24px; }
+.issue-kind { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; min-width: 0; padding: 0; margin: 0; border: 0; }
+.issue-kind legend { margin-bottom: 10px; color: var(--secondary); font-size: 13px; font-weight: 500; }
+.issue-kind-option { display: flex; grid-template-columns: auto 1fr; align-items: flex-start; gap: 10px; min-height: 76px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-control); cursor: pointer; }
+.issue-kind-option:has(input:checked) { background: var(--accent-soft); border-color: #c47a55; }
+.issue-kind-option input { flex: 0 0 18px; margin: 2px 0 0; }
+.issue-kind-option span { display: grid; gap: 4px; }
+.issue-kind-option strong { color: var(--ink); font-size: 14px; font-weight: 500; }
+.issue-kind-option small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.issue-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 480px; }
+.issue-format { display: grid; align-content: center; gap: 12px; min-width: 0; padding: 20px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-card); }
+.issue-format code { overflow-wrap: anywhere; color: var(--ink); font: 500 clamp(15px, 1.4vw, 19px)/1.5 "IBM Plex Mono", Consolas, monospace; }
+.issue-format .helper { margin: 0; }
+.issue-submit { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding-top: 20px; border-top: 1px solid var(--line); }
+.issue-submit .helper { margin: 0; }
 .renewal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .password-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .form-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
@@ -185,17 +200,14 @@ th small, td small { display: block; margin-top: 4px; }
 .license-table th:last-child, .license-table td:last-child { white-space: nowrap; }
 #activation-license-table { table-layout: fixed; }
 #activation-license-table th:nth-child(1), #activation-license-table td:nth-child(1) { width: 32px; padding-inline: 7px; }
-#activation-license-table th:nth-child(2), #activation-license-table td:nth-child(2) { width: 200px; }
-#activation-license-table th:nth-child(3), #activation-license-table td:nth-child(3) { width: 48px; }
-#activation-license-table th:nth-child(4), #activation-license-table td:nth-child(4) { width: 66px; }
-#activation-license-table th:nth-child(5), #activation-license-table td:nth-child(5) { width: 120px; }
-#activation-license-table th:nth-child(6), #activation-license-table td:nth-child(6) { width: 140px; }
-#activation-license-table th:nth-child(7), #activation-license-table td:nth-child(7) { width: 150px; }
-#activation-license-table th:nth-child(8), #activation-license-table td:nth-child(8) { width: 125px; }
-#activation-license-table th:nth-child(9), #activation-license-table td:nth-child(9) { width: 224px; }
-.license-table td[data-label="雷达实例"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
-.license-table td[data-label="雷达实例"] small { display: inline; margin-block-start: 0; margin-inline-start: 5px; }
-.license-table td[data-label="连接地址"] { overflow: hidden; text-overflow: ellipsis; }
+#activation-license-table th:nth-child(2), #activation-license-table td:nth-child(2) { width: 230px; }
+#activation-license-table th:nth-child(3), #activation-license-table td:nth-child(3) { width: 52px; }
+#activation-license-table th:nth-child(4), #activation-license-table td:nth-child(4) { width: 70px; }
+#activation-license-table th:nth-child(5), #activation-license-table td:nth-child(5) { width: 190px; }
+#activation-license-table th:nth-child(6), #activation-license-table td:nth-child(6) { width: 150px; }
+#activation-license-table th:nth-child(7), #activation-license-table td:nth-child(7) { width: 120px; }
+#activation-license-table th:nth-child(8), #activation-license-table td:nth-child(8) { width: 230px; }
+.license-table td[data-label="雷达实例 / 地址"] { overflow: hidden; text-overflow: ellipsis; }
 .license-table td[data-label="流量"] { overflow: hidden; text-overflow: ellipsis; font-size: 10px; }
 .license-table td[data-label="操作"] { overflow: visible; white-space: nowrap; font-size: 0; }
 .license-table td[data-label="操作"] form { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 3px; margin: 0; vertical-align: middle; font-size: 11px; }
@@ -206,17 +218,14 @@ th small, td small { display: block; margin-top: 4px; }
 .license-migration summary { display: inline-flex; min-height: 30px; align-items: center; padding: 4px 6px; border-radius: var(--radius-control); list-style: none; cursor: pointer; }
 .license-migration summary::-webkit-details-marker { display: none; }
 .license-migration-form { position: absolute; inset-inline-end: 0; top: calc(100% + 4px); z-index: 6; display: grid !important; gap: 6px !important; min-width: 180px; padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: 0 6px 18px rgba(41, 39, 31, .12); }
-.license-code { min-width: 0; max-width: none; width: 100%; gap: 4px; white-space: nowrap; }
-.license-code code { min-width: 0; overflow: hidden; font-size: 9.5px; text-overflow: clip; white-space: nowrap; }
-.license-code .copy { min-height: 28px; padding: 3px 4px; font-size: 9px; }
+.license-code { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; white-space: nowrap; }
+.license-code code { min-width: 0; overflow: hidden; color: var(--ink); font: 500 12px/1.4 "IBM Plex Mono", Consolas, monospace; text-overflow: clip; white-space: nowrap; user-select: all; }
+.license-code .copy { min-height: 30px; flex: 0 0 auto; padding: 4px 7px; font-size: 10px; }
 .license-table th[data-sort] { padding: 8px; }
 .license-table th[data-sort] button { min-height: 32px; padding: 4px 0; color: var(--secondary); background: transparent; border-color: transparent; border-radius: 0; font-size: 13px; font-weight: 500; }
 .license-table th[data-sort] button:hover { color: var(--accent); background: transparent; border-color: transparent; }
 .license-table th[aria-sort="ascending"] button::after { content: " ↑"; }
 .license-table th[aria-sort="descending"] button::after { content: " ↓"; }
-.license-code { display: flex; align-items: center; gap: 8px; min-width: 280px; max-width: 460px; white-space: normal; }
-.license-code code { overflow-wrap: anywhere; color: var(--ink); user-select: all; }
-.license-code .copy { min-height: 32px; flex: 0 0 auto; padding: 4px 9px; font-size: 12px; }
 .legacy-code + small { max-width: 200px; }
 .state { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -351,6 +360,8 @@ th small, td small { display: block; margin-top: 4px; }
   .metrics div:first-child { border-inline-start: 0; }
 }
 @media (max-width: 900px) {
+  .issue-layout { grid-template-columns: minmax(0, 1fr); }
+  .issue-format { min-height: 132px; }
   .redeem-layout { grid-template-columns: minmax(0, 1fr); }
   .node-options { max-height: 360px; }
   .redeem-code-panel { grid-template-columns: 1fr 1fr; align-items: center; }
@@ -395,8 +406,11 @@ th small, td small { display: block; margin-top: 4px; }
   .topology-end strong, .metrics dd { font-size: 20px; }
   .metrics dt { font-size: 11px; }
   .metrics div { padding: 12px 8px; }
-  .form-grid, .issue-grid, .renewal-grid { grid-template-columns: minmax(0, 1fr); }
+  .form-grid, .renewal-grid { grid-template-columns: minmax(0, 1fr); }
   .panel { padding: 16px; }
+  .issue-form { gap: 20px; padding: 20px 16px; }
+  .issue-kind { grid-template-columns: minmax(0, 1fr); }
+  .issue-values { gap: 12px; }
   .node-record-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
   .node-record-metrics > div:nth-child(odd) { padding-inline-start: 0; border-inline-start: 0; }
   .node-record-heading { align-items: flex-start; }

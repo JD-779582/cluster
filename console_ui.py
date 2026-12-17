@@ -402,18 +402,14 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
                 f'<span data-instance-traffic="{escape(instance_id, quote=True)}">等待采样</span>'
                 if instance_id and state == "used" and instance_state == "active" else "—"
             )
-            instance_label = escape(node_id or "—")
-            if container_name:
-                instance_label += f'<small class="mono">{escape(container_name)}</small>'
-            if instance_state in ("active", "paused"):
-                instance_label += f'<small class="state {tone}">{"已暂停" if instance_state == "paused" else "运行中"}</small>'
+            instance_label = escape(address or node_id or "—")
+            instance_title = " ".join(value for value in (node_id, container_name, address) if value)
             activation_rows.append(f"""<tr data-kind="activation" data-status="{escape(state)}">
               <td data-label="选择">{checkbox}</td>
               <th scope="row" data-label="卡密">{code_cell}</th>
               <td data-label="期限">{days} 天</td>
               <td data-label="状态">{state_cell}</td>
-              <td data-label="雷达实例" title="{escape(node_id or '')} {escape(container_name or '')}">{instance_label}</td>
-              <td class="mono" data-label="连接地址" title="{escape(address or '')}">{escape(address or "—")}</td>
+              <td class="mono" data-label="雷达实例 / 地址" title="{escape(instance_title)}">{instance_label}</td>
               <td data-label="到期时间（UTC+8）" title="{escape(display_time(expires))}">{escape(display_time(expires))}</td>
               <td class="mono" data-label="流量">{traffic}</td>
               <td data-label="操作">{action}</td>
@@ -429,8 +425,8 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
 
     node_contents = "".join(node_rows) or '<p class="empty panel">尚未接入雷达节点</p>'
     nodes_table = f'<div class="node-record-list">{node_contents}</div>'
-    activation_headings = ["选择", "卡密", "期限", "状态", "雷达实例", "连接地址", "到期时间（UTC+8）", "流量", "操作"]
-    for column in (1, 2, 3, 4, 5, 6):
+    activation_headings = ["选择", "卡密", "期限", "状态", "雷达实例 / 地址", "到期时间（UTC+8）", "实时流量", "操作"]
+    for column in (1, 2, 3, 4, 5):
         activation_headings[column] = f'<button class="secondary" type="button" data-sort="{column}">{activation_headings[column]}</button>'
     renewal_headings = ["选择", "续费卡密", "期限", "状态", "操作"]
     for column in (1, 2, 3):
@@ -485,22 +481,34 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
       </form>"""
 
     cards_content = f"""
-      <div class="page-heading"><div><p class="eyebrow">卡密</p><h1>生成卡密</h1><p class="page-description">生成开通或续费凭证，卡密会加密保存在管理记录中</p></div></div>
+      <div class="page-heading"><div><p class="eyebrow">卡密</p><h1>生成卡密</h1><p class="page-description">选择用途与有效期限，批量生成后在对应列表查看和复制</p></div></div>
       {notice(message, error)}
       <form class="panel issue-form" method='post' action='/admin'>{csrf}
         <input type="hidden" name="action" value="generate">
-        <div class="form-grid issue-grid">
-          <label>卡密用途<select name="kind"><option value="activation">开通</option><option value="renewal">续期</option></select></label>
-          <label>生成数量<input name="count" type="number" min="1" max="100" value="1"></label>
-          <label>有效天数<input name="days" type="number" min="1" max="3650" value="30"></label>
+        <div class="issue-layout">
+          <div class="issue-controls">
+            <fieldset class="issue-kind">
+              <legend>卡密用途</legend>
+              <label class="issue-kind-option"><input type="radio" name="kind" value="activation" checked><span><strong>开通雷达</strong><small>创建新的雷达实例</small></span></label>
+              <label class="issue-kind-option"><input type="radio" name="kind" value="renewal"><span><strong>续费服务</strong><small>延长已有实例期限</small></span></label>
+            </fieldset>
+            <div class="issue-values">
+              <label>生成数量<input name="count" type="number" min="1" max="100" value="1"></label>
+              <label>有效天数<input name="days" type="number" min="1" max="3650" value="30"></label>
+            </div>
+          </div>
+          <aside class="issue-format" aria-live="polite">
+            <span class="eyebrow">卡密格式</span>
+            <code id="card-format-preview">CRE30XX-XXXX-XXXX-XXXX</code>
+            <p class="helper">首组标明用途与天数，后三组为随机大写字母和数字</p>
+          </aside>
         </div>
-        <p class="helper card-format-help">首组包含用途与天数，后三组为各 4 位大写字母或数字。开通示例 CRE30XX-XXXX-XXXX-XXXX，续期示例 REN30XX-XXXX-XXXX-XXXX。</p>
-        <div class="form-actions"><button>生成卡密</button></div>
+        <div class="issue-submit"><button>生成卡密</button><p class="helper">完整卡密会加密保存，可在开通卡密或续费卡密列表复制</p></div>
       </form>"""
 
     def license_list_content(title, count, cards_table):
         return f"""
-          <div class="page-heading"><div><p class="eyebrow">卡密管理</p><h1>{title}</h1><p class="page-description">{count} 张记录，开通后会关联雷达实例与到期时间</p></div><a class="secondary button" href="{return_path}">刷新列表</a></div>
+          <div class="page-heading"><div><p class="eyebrow">卡密管理</p><h1>{title}</h1><p class="page-description">本页 {count} 张{ '，已开通卡密关联雷达实例与到期时间' if title == '开通卡密与实例' else ''}</p></div><a class="secondary button" href="{return_path}">刷新列表</a></div>
           {notice(message, error)}
           <div class="filters" hidden>
             <label>搜索记录<input id="license-search" type="search" placeholder="卡密、节点或连接地址"></label>
@@ -680,6 +688,21 @@ document.addEventListener('click', event => {
   const button = event.target.closest('[data-confirm]');
   if (button && !confirm(button.dataset.confirm)) event.preventDefault();
 });
+
+const cardFormatPreview = document.querySelector('#card-format-preview');
+if (cardFormatPreview) {
+  const form = cardFormatPreview.closest('form');
+  const updateCardFormat = () => {
+    const kind = form.querySelector('input[name="kind"]:checked').value;
+    const days = form.querySelector('input[name="days"]').value || '30';
+    const marker = kind === 'renewal' ? 'REN' : 'CRE';
+    const firstGroup = (marker + days).padEnd(7, 'X').slice(0, 7);
+    cardFormatPreview.textContent = firstGroup + '-XXXX-XXXX-XXXX';
+  };
+  form.addEventListener('input', updateCardFormat);
+  form.addEventListener('change', updateCardFormat);
+  updateCardFormat();
+}
 
 const search = document.querySelector('#license-search');
 if (search) {

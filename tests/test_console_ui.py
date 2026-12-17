@@ -124,6 +124,20 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn(".workspace { min-width: 0; }", page)
         self.assertIn(".workspace-body { width: min(100%, 1520px); min-width: 0;", page)
 
+    def test_card_generation_page_groups_purpose_and_shows_live_format_preview(self):
+        page = admin_page(
+            nodes=[], node_counts={}, licenses=[], license_counts={},
+            is_healthy=lambda node: True, csrf_token="csrf-value", message="", error=False,
+            view="cards",
+        )
+
+        self.assertIn('class="issue-kind"', page)
+        self.assertIn('value="activation" checked', page)
+        self.assertIn('value="renewal"', page)
+        self.assertIn('id="card-format-preview">CRE30XX-XXXX-XXXX-XXXX', page)
+        self.assertIn("firstGroup + '-XXXX-XXXX-XXXX'", page)
+        self.assertIn('class="issue-format"', page)
+
     def test_activation_license_list_shows_full_codes_controls_and_no_action_dash(self):
         page = admin_page(
             nodes=[],

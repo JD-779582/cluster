@@ -881,6 +881,16 @@ class ControllerApiTests(unittest.TestCase):
         self.assertIn('href="/admin/nodes"', overview)
         self.assertIn('href="/admin/licenses"', overview)
 
+    def test_overview_license_counts_exclude_deleted_and_legacy_revoked_cards(self):
+        app = self.controller
+        app.db = FakeDatabase()
+
+        app.page("admin", csrf_token="session-csrf-token", view="overview")
+
+        count_queries = [query.lower() for query in app.db.statements if "count(*) from licenses" in query.lower()]
+        self.assertEqual(len(count_queries), 1)
+        self.assertIn("where status in ('new','used')", count_queries[0])
+
     def test_node_domain_edit_updates_existing_addresses_without_editing_agent_url(self):
         app = self.controller
         app.db = FakeDatabase()
