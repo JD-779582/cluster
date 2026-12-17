@@ -792,8 +792,6 @@ th small, td small { display: block; margin-top: 4px; }
 .customer-switch { display: flex; align-items: center; gap: 2px; }
 .customer-topbar .customer-switch a { display: inline-flex; min-height: 30px; align-items: center; padding: 4px 10px; border: 1px solid transparent; border-radius: 4px; color: var(--secondary); font-size: 12px; text-decoration: none; }
 .customer-topbar .customer-switch a[aria-current="page"] { color: #1d4ed8; background: #eff6ff; border-color: #bfdbfe; }
-.customer-topbar .customer-admin-link { color: var(--secondary); font-size: 11px; text-decoration: none; }
-.customer-topbar .customer-admin-link:hover { color: var(--accent); }
 .customer-page-heading { margin-bottom: 12px; }
 .customer-page-heading p { color: var(--secondary); font-size: 12px; }
 .customer-form .flow-heading { display: flex; align-items: center; gap: 8px; }

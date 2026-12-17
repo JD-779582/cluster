@@ -228,7 +228,6 @@ def customer_page(mode, message, results, error, node_options=()):
           <a href="/"{current_open}>开通</a>
           <a href="/renew"{current_renew}>续期</a>
         </nav>
-        <a class="customer-admin-link" href="/admin">管理员登录</a>
       </header>
       <main class="customer-main">
         <div class="customer-page-heading"><div><h1>{title}</h1><p>{"依次选择节点、输入卡密并提交，即可开通雷达" if not renewing else "输入原开通卡密和续期卡密，延长服务时间"}</p></div></div>

@@ -178,6 +178,7 @@ class CustomerPageTests(unittest.TestCase):
         self.assertNotIn('class="customer-sidebar"', page)
         self.assertIn("依次选择节点", page)
         self.assertIn('href="/renew"', page)
+        self.assertNotIn('href="/admin"', page)
 
     def test_activation_license_list_shows_full_codes_controls_and_no_action_dash(self):
         page = admin_page(
