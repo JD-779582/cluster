@@ -789,9 +789,10 @@ th small, td small { display: block; margin-top: 4px; }
 .customer-topbar .brand-mark { width: 22px; height: 22px; flex-basis: 22px; }
 .customer-topbar .brand-mark::before { inset: 4px; }
 .customer-topbar .brand-mark::after { inset: 9px; }
-.customer-switch { display: flex; align-items: center; gap: 2px; }
-.customer-topbar .customer-switch a { display: inline-flex; min-height: 30px; align-items: center; padding: 4px 10px; border: 1px solid transparent; border-radius: 4px; color: var(--secondary); font-size: 12px; text-decoration: none; }
-.customer-topbar .customer-switch a[aria-current="page"] { color: #1d4ed8; background: #eff6ff; border-color: #bfdbfe; }
+.customer-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; width: min(100%, 360px); margin-bottom: 14px; padding: 3px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.customer-switch a { display: inline-flex; min-height: 36px; align-items: center; justify-content: center; padding: 5px 12px; border: 1px solid transparent; border-radius: 4px; color: var(--secondary); font-size: 13px; font-weight: 500; text-decoration: none; white-space: nowrap; }
+.customer-switch a:hover { background: var(--raised); color: var(--ink); }
+.customer-switch a[aria-current="page"] { color: #ffffff; background: #2563eb; border-color: #2563eb; }
 .customer-page-heading { margin-bottom: 12px; }
 .customer-page-heading p { color: var(--secondary); font-size: 12px; }
 .customer-form .flow-heading { display: flex; align-items: center; gap: 8px; }
@@ -851,7 +852,7 @@ th small, td small { display: block; margin-top: 4px; }
   .console .table-toolbar { align-items: flex-start; flex-direction: column; }
   .console .toolbar-actions { width: 100%; }
   .customer-topbar { flex-wrap: wrap; gap: 6px 8px; }
-  .customer-topbar .customer-switch { order: 3; flex-basis: 100%; border-top: 1px solid var(--line); padding-top: 5px; }
+  .customer-switch { width: 100%; }
   .customer-main { width: min(100% - 20px, 1160px); }
   .customer-page-heading h1 { font-size: 20px; }
   .customer-main .connection { align-items: flex-start; flex-direction: column; }

@@ -224,12 +224,12 @@ def customer_page(mode, message, results, error, node_options=()):
     return document(title, f"""<div class="customer-app-shell">
       <header class="customer-topbar">
         <a class="brand brand-link" href="/"><span class="brand-mark" aria-hidden="true"></span><span>NexoRadar</span></a>
-        <nav class="customer-switch" aria-label="服务类型">
-          <a href="/"{current_open}>开通</a>
-          <a href="/renew"{current_renew}>续期</a>
-        </nav>
       </header>
       <main class="customer-main">
+        <nav class="customer-switch" aria-label="服务类型">
+          <a href="/"{current_open}>开通雷达</a>
+          <a href="/renew"{current_renew}>续期雷达</a>
+        </nav>
         <div class="customer-page-heading"><div><h1>{title}</h1><p>{"依次选择节点、输入卡密并提交，即可开通雷达" if not renewing else "输入原开通卡密和续期卡密，延长服务时间"}</p></div></div>
         {notice(message, error)}
         {result_cards(results)}

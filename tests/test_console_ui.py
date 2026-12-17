@@ -179,6 +179,11 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("依次选择节点", page)
         self.assertIn('href="/renew"', page)
         self.assertNotIn('href="/admin"', page)
+        self.assertIn('>开通雷达</a>', page)
+        self.assertIn('>续期雷达</a>', page)
+
+        renewal_page = customer_page("renew", "", (), False)
+        self.assertIn('<a href="/renew" aria-current="page">续期雷达</a>', renewal_page)
 
     def test_activation_license_list_shows_full_codes_controls_and_no_action_dash(self):
         page = admin_page(
