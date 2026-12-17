@@ -5,7 +5,6 @@ import hmac
 import os
 import secrets
 import string
-from cryptography.fernet import Fernet, InvalidToken
 
 
 HASH_KEY = os.environ.get("LICENSE_HASH_KEY", "")
@@ -17,7 +16,6 @@ if len(HASH_KEY) < 32:
 _CARD_ENCRYPTION_KEY = base64.urlsafe_b64encode(
     hmac.new(HASH_KEY.encode(), b"nexoradar-license-code-encryption-v1", hashlib.sha256).digest()
 )
-_CARD_CIPHER = Fernet(_CARD_ENCRYPTION_KEY)
 
 
 def normalize(code):
@@ -30,14 +28,18 @@ def digest(code):
 
 
 def encrypt(code):
-    return _CARD_CIPHER.encrypt(normalize(code).encode()).decode("ascii")
+    from cryptography.fernet import Fernet
+
+    return Fernet(_CARD_ENCRYPTION_KEY).encrypt(normalize(code).encode()).decode("ascii")
 
 
 def decrypt(ciphertext):
     if not ciphertext:
         return None
     try:
-        return _CARD_CIPHER.decrypt(ciphertext.encode("ascii")).decode("utf-8")
+        from cryptography.fernet import Fernet, InvalidToken
+
+        return Fernet(_CARD_ENCRYPTION_KEY).decrypt(ciphertext.encode("ascii")).decode("utf-8")
     except (InvalidToken, UnicodeError):
         return None
 

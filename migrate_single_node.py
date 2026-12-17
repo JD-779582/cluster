@@ -13,7 +13,6 @@ import tempfile
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-import psycopg
 from card_codes import digest as card_digest, encrypt as encrypt_card_code, prefix as card_prefix
 
 
@@ -241,6 +240,8 @@ def main():
                 saved_mapping = json.loads(args.legacy_map.read_text(encoding="utf-8"))
                 if any(saved_mapping.get(instance_id) != container_id for instance_id, container_id in mapping.items()):
                     raise ValueError("Agent mapping does not match the encrypted snapshot and Docker inventory")
+                import psycopg
+
                 connection_args = (args.database_url,) if args.database_url else ()
                 with psycopg.connect(*connection_args) as connection:
                     import_records(connection, args.node_id, records)

@@ -5,6 +5,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
@@ -36,6 +37,19 @@ INVENTORY = [{
 
 
 class ImportTests(unittest.TestCase):
+    def test_snapshot_preparation_imports_without_postgres_or_cryptography_packages(self):
+        code = (
+            "import os,sys; "
+            "sys.path.insert(0,sys.argv[1]); "
+            "os.environ['LICENSE_HASH_KEY']='unit-test-license-hash-key-at-least-thirty-two'; "
+            "import migrate_single_node"
+        )
+        subprocess.run(
+            [sys.executable, "-S", "-c", code, str(Path(__file__).resolve().parents[1])],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+
     @unittest.skipUnless(os.environ.get("NEXORADAR_CLUSTER_E2E") == "1", "requires an isolated Docker daemon")
     def test_agent_finds_live_container_by_imported_physical_id(self):
         from test_migration_http import start_server

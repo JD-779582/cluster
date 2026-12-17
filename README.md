@@ -192,12 +192,13 @@ docker compose -f compose.test.yaml down --remove-orphans
 
 ## 迁移现有单机 SQLite
 
-先在中央服务器完成部署并登记原雷达服务器节点，确认旧容器仍在运行。暂停旧面板写入及到期清理。将集群项目里的 `migrate_single_node.py`、`card_codes.py` 拷贝到旧服务器。旧服务器与中央控制器必须使用相同的 `LICENSE_HASH_KEY` 和 `BACKUP_ENCRYPTION_KEY`。从中央服务器的 `.env` 安全读取这两个值，然后在旧服务器当前 shell 中导出，不要把密钥写入迁移文件或命令记录。准备阶段需要 Python 3、SQLite 和 OpenSSL。
+先在中央服务器完成部署并登记原雷达服务器节点，确认节点在线且旧容器仍在运行。停止旧面板写入及到期清理，但保留雷达容器运行。将集群项目里的 `migrate_single_node.py`、`card_codes.py` 拷贝到旧服务器。旧服务器与中央控制器必须使用相同的 `LICENSE_HASH_KEY` 和 `BACKUP_ENCRYPTION_KEY`。从中央服务器的 `.env` 安全读取这两个值，然后在旧服务器当前 shell 中隐藏输入，不要把密钥写入命令参数、迁移文件或 shell 历史。准备阶段需要 Python 3、SQLite 和 OpenSSL，不需要 PostgreSQL 或 cryptography Python 包。
 
 ```bash
-export LICENSE_HASH_KEY='填入中央服务器 .env 中的原值'
-export BACKUP_ENCRYPTION_KEY='填入中央服务器 .env 中的原值'
+read -rsp 'LICENSE_HASH_KEY: ' LICENSE_HASH_KEY; printf '\n'; export LICENSE_HASH_KEY
+read -rsp 'BACKUP_ENCRYPTION_KEY: ' BACKUP_ENCRYPTION_KEY; printf '\n'; export BACKUP_ENCRYPTION_KEY
 umask 077
+docker stop nexoradar-panel
 docker ps -aq --filter 'name=nexoradar-' | xargs -r docker inspect > containers-inspect.json
 test -s containers-inspect.json || printf '[]\n' > containers-inspect.json
 sudo --preserve-env=LICENSE_HASH_KEY,BACKUP_ENCRYPTION_KEY python3 migrate_single_node.py /opt/nexoradar-panel/data/panel.db \
