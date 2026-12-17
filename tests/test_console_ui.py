@@ -59,8 +59,9 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("验证并开通", page)
         self.assertIn('class="redeem-layout"', page)
         self.assertIn('class="redeem-code-panel"', page)
+        self.assertNotIn('id="node-summary"', page)
 
-    def test_admin_node_card_keeps_node_controls_and_metrics(self):
+    def test_admin_node_table_keeps_node_controls_and_metrics(self):
         page = admin_page(
             nodes=[{
                 "id": "node-a",
@@ -89,13 +90,17 @@ class CustomerPageTests(unittest.TestCase):
             view="nodes",
         )
 
-        self.assertIn('<article class="node-record">', page)
+        self.assertIn('<table id="node-management-table" class="node-management-table">', page)
+        self.assertIn("客户连接地址", page)
         self.assertIn('name="public_host"', page)
         self.assertIn('name="bandwidth_mbps"', page)
         self.assertIn('name="state"', page)
         self.assertIn("东京", page)
         self.assertIn("18.5%", page)
-        self.assertNotIn("</form></td>", page)
+        self.assertIn('class="state good"', page)
+        self.assertIn('class="inline-control node-host-form"', page)
+        self.assertIn('class="inline-control node-bandwidth-form"', page)
+        self.assertIn('class="inline-control node-state-form"', page)
 
     def test_admin_pages_have_separate_navigation_and_profile_menu(self):
         page = admin_page(
@@ -118,6 +123,9 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn('aria-expanded="false"', page)
         self.assertIn("账户安全", page)
         self.assertIn("退出登录", page)
+        self.assertIn('class="admin-breadcrumb"', page)
+        self.assertIn('class="page-tabs"', page)
+        self.assertIn('class="nav-group"', page)
         self.assertIn("name='return_to' value='/admin/cards'", page)
         self.assertNotIn('id="admin-page-nodes"', page)
         self.assertNotIn('id="admin-page-enroll"', page)
@@ -146,9 +154,27 @@ class CustomerPageTests(unittest.TestCase):
             view="overview",
         )
 
-        self.assertIn("<dt>有效实例</dt><dd>1</dd>", page)
-        self.assertIn("<dt>未使用卡密</dt><dd>2</dd>", page)
+        self.assertIn('<article class="admin-kpi"><span>有效实例</span><strong class="mono">1</strong></article>', page)
+        self.assertIn('<article class="admin-kpi"><span>未使用卡密</span><strong class="mono">2</strong></article>', page)
         self.assertNotIn("卡密 · 已使用", page)
+
+    def test_customer_login_uses_compact_admin_auth_layout(self):
+        page = customer_page("login", "密码不正确", (), True)
+
+        self.assertIn('class="auth-shell"', page)
+        self.assertIn('class="auth-card"', page)
+        self.assertIn("ADMIN PANEL", page)
+        self.assertIn('name="password"', page)
+        self.assertIn('action=\'/admin\'', page)
+        self.assertIn("返回卡密兑换", page)
+
+    def test_customer_redeem_uses_data_dense_service_shell(self):
+        page = customer_page("redeem", "", (), False)
+
+        self.assertIn('class="customer-app-shell"', page)
+        self.assertIn('class="customer-sidebar"', page)
+        self.assertIn('class="customer-main"', page)
+        self.assertIn('href="/renew"', page)
 
     def test_activation_license_list_shows_full_codes_controls_and_no_action_dash(self):
         page = admin_page(

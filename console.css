@@ -2,26 +2,26 @@
 /* Design adaptation informed by unslop by @heydamir, CC BY 4.0. */
 :root {
   color-scheme: light;
-  --canvas: #f3f1ec;
-  --surface: #fffefa;
-  --raised: #efede6;
-  --line: #d9d5cb;
-  --ink: #252923;
-  --secondary: #50574f;
-  --muted: #73796f;
-  --accent: #a64f2c;
-  --accent-hover: #873c21;
-  --accent-soft: #f4e8df;
-  --good: #286348;
-  --good-soft: #e7f0e9;
-  --warn: #8b5b1e;
-  --warn-soft: #f4eddf;
-  --bad: #9b3f35;
-  --bad-soft: #f5e8e4;
-  --radius-control: 8px;
-  --radius-card: 12px;
-  --radius-panel: 16px;
-  font: 15px/1.55 "Work Sans", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --canvas: #f5f7fa;
+  --surface: #ffffff;
+  --raised: #f1f5f9;
+  --line: #e2e8f0;
+  --ink: #0f172a;
+  --secondary: #475569;
+  --muted: #64748b;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --good: #15803d;
+  --good-soft: #f0fdf4;
+  --warn: #a16207;
+  --warn-soft: #fffbeb;
+  --bad: #dc2626;
+  --bad-soft: #fef2f2;
+  --radius-control: 6px;
+  --radius-card: 8px;
+  --radius-panel: 8px;
+  font: 14px/1.45 "Inter", "Segoe UI", "Microsoft YaHei UI", sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -328,8 +328,6 @@ th small, td small { display: block; margin-top: 4px; }
 .node-meter-values strong { color: var(--ink); font-size: 13px; font-weight: 500; }
 .node-meter-values small { color: var(--muted); font-size: 11px; }
 .node-auto-help { color: var(--muted); font-size: 12px; font-weight: 400; }
-.node-summary { position: sticky; bottom: 0; z-index: 1; display: grid; gap: 8px; padding: 12px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 -8px 20px rgba(249, 247, 241, .92); }
-.node-summary .node-card-header > strong { font-size: 13px; }
 .node-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; color: var(--muted); font-size: 11px; }
 .node-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .node-legend i { width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
@@ -429,7 +427,6 @@ th small, td small { display: block; margin-top: 4px; }
   .node-card-header > strong { white-space: normal; }
   .node-badges { flex: 0 0 auto; }
   .node-meter-values { gap: 6px; font-size: 11px; }
-  .node-summary { padding: 10px; }
   .connection { align-items: flex-start; flex-direction: column; }
   .connection-details { grid-template-columns: minmax(0, 1fr); }
   .connection-details > div:last-child { grid-column: auto; }
@@ -667,4 +664,197 @@ th small, td small { display: block; margin-top: 4px; }
   .console .metrics div { padding: 10px 8px; }
   .console .metrics dd { font-size: 18px; }
   .console .node-record { padding: 12px; }
+}
+
+/* Data Dense layout for NexoRadar's admin, access and login screens. */
+.console .sidebar-kicker { margin: -14px 8px 14px; color: var(--muted); font-size: 10px; font-weight: 600; }
+.console .sidebar-navigation { display: grid; gap: 12px; }
+.console .nav-group { display: grid; gap: 3px; }
+.console .nav-group .sidebar-label { margin: 8px 8px 3px; font-size: 10px; font-weight: 600; }
+.console .nav-group nav { display: grid; gap: 2px; }
+.console .nav-group nav a { min-height: 32px; padding: 5px 8px; }
+.console .topbar-context { align-items: center; }
+.console .topbar-context > strong { color: var(--ink); font-size: 12px; font-weight: 600; }
+.console .topbar-context > span { padding-inline-start: 8px; border-inline-start: 1px solid var(--line); }
+.console .admin-breadcrumb,
+.customer-main .breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.console .admin-breadcrumb a,
+.customer-main .breadcrumb a { color: var(--secondary); text-decoration: none; }
+.console .admin-breadcrumb strong { color: var(--ink); font-weight: 500; }
+.console .page-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 36px;
+  margin-bottom: 16px;
+  padding: 2px;
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.console .page-tabs a {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--secondary);
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.console .page-tabs a:hover { background: var(--raised); }
+.console .page-tabs a[aria-current="page"] { color: #1d4ed8; background: #eff6ff; border-color: #bfdbfe; }
+.console .admin-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.console .admin-kpi { display: grid; gap: 4px; min-width: 0; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.console .admin-kpi > span { color: var(--muted); font-size: 10px; }
+.console .admin-kpi > strong { color: var(--ink); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.console .admin-kpi > strong small { margin-inline-start: 3px; color: var(--muted); font-size: 11px; font-weight: 400; }
+.console .data-section { padding: 0; overflow: hidden; }
+.console .table-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.console .table-toolbar > div:first-child { display: flex; align-items: baseline; gap: 8px; }
+.console .table-toolbar h2 { font-size: 13px; }
+.console .table-toolbar .helper { font-size: 11px; }
+.console .toolbar-actions { display: flex; align-items: center; gap: 6px; }
+.console .overview-node-table { border: 0; border-radius: 0; }
+.console .overview-node-table table { min-width: 720px; }
+.console .overview-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; color: var(--muted); font-size: 11px; }
+.console .overview-footer a { font-size: 11px; }
+.console .node-management-table { border: 0; border-radius: 0; }
+.console .node-management-table table { min-width: 1420px; }
+.console .node-table-name { display: block; color: var(--ink); font-size: 12px; font-weight: 500; }
+.console .node-management-table th[scope="row"] small,
+.console .overview-node-table th[scope="row"] small { margin-top: 2px; color: var(--muted); font-size: 10px; }
+.console .node-api-cell { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.console .inline-control { display: flex; align-items: center; gap: 4px; min-width: 0; margin: 0; }
+.console .inline-control input,
+.console .inline-control select { width: auto; min-width: 0; min-height: 28px; padding: 3px 6px; font-size: 11px; }
+.console .inline-control input[name="public_host"] { width: 176px; }
+.console .inline-control .bandwidth-input { width: 66px; }
+.console .inline-control > span { color: var(--muted); font-size: 10px; }
+.console .inline-control button { min-height: 28px; padding: 3px 6px; font-size: 10px; }
+.console .subtle { color: var(--muted); }
+
+.customer-app-shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; background: var(--canvas); color: var(--ink); }
+.customer-sidebar { position: sticky; top: 0; height: 100vh; padding: 16px 12px; background: var(--surface); border-inline-end: 1px solid var(--line); }
+.customer-sidebar .brand { gap: 8px; padding: 3px 7px 20px; color: var(--ink); font-size: 15px; font-weight: 600; }
+.customer-sidebar .brand-mark { width: 22px; height: 22px; flex-basis: 22px; color: var(--accent); }
+.customer-sidebar .brand-mark::before { inset: 4px; }
+.customer-sidebar .brand-mark::after { inset: 9px; }
+.customer-sidebar .sidebar-label { margin: 8px 8px 5px; color: var(--muted); font-size: 10px; font-weight: 600; }
+.customer-sidebar nav { display: grid; gap: 2px; }
+.customer-sidebar nav a { display: flex; min-height: 32px; align-items: center; padding: 5px 8px; border: 1px solid transparent; border-radius: 5px; color: var(--secondary); font-size: 12px; text-decoration: none; }
+.customer-sidebar nav a:hover { background: var(--raised); color: var(--ink); }
+.customer-sidebar nav a[aria-current="page"] { color: #1d4ed8; background: #eff6ff; border-color: #dbeafe; }
+.customer-workspace { min-width: 0; }
+.customer-topbar { display: flex; min-height: 48px; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 20px; background: var(--surface); border-bottom: 1px solid var(--line); color: var(--secondary); font-size: 12px; }
+.customer-topbar a { color: var(--secondary); font-size: 11px; text-decoration: none; }
+.customer-topbar a:hover { color: var(--accent); }
+.customer-main { width: 100%; margin: 0; padding: 20px 20px 40px; }
+.customer-main .breadcrumb { margin-bottom: 10px; }
+.customer-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.customer-page-heading > div { display: grid; gap: 4px; }
+.customer-page-heading h1 { font-size: 22px; }
+.customer-page-heading p { color: var(--secondary); font-size: 12px; }
+.customer-form { min-width: 0; }
+.customer-app-shell button,
+.customer-app-shell .button,
+.auth-shell button,
+.auth-shell .button { min-height: 32px; padding: 4px 10px; border-radius: 5px; font-size: 12px; }
+.customer-app-shell input,
+.customer-app-shell select,
+.customer-app-shell textarea,
+.auth-shell input,
+.auth-shell select { min-height: 36px; padding: 6px 9px; border-radius: 5px; font-size: 12px; }
+.customer-app-shell input[type="checkbox"],
+.customer-app-shell input[type="radio"] { width: 16px; min-height: 16px; }
+.customer-form .panel,
+.customer-form .node-picker,
+.customer-form .redeem-code-panel { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.customer-form .redeem-layout { grid-template-columns: minmax(0, 1.15fr) minmax(280px, .85fr); gap: 10px; }
+.customer-form .node-picker { padding: 12px; }
+.customer-form .node-picker-title { font-size: 13px; }
+.customer-form .node-picker-heading { gap: 8px; }
+.customer-form .node-options { gap: 4px; max-height: 360px; }
+.customer-form .node-option { gap: 8px; padding: 8px; border-radius: 5px; }
+.customer-form .node-option-content { gap: 5px; }
+.customer-form .node-card-header > strong { font-size: 12px; }
+.customer-form .node-badge { min-height: 18px; padding: 1px 5px; font-size: 10px; }
+.customer-form .bandwidth-track { height: 4px; }
+.customer-form .node-meter-values { font-size: 11px; }
+.customer-form .node-legend { gap: 5px 10px; font-size: 10px; }
+.customer-form .node-refresh-status { font-size: 10px; }
+.customer-form .redeem-code-panel { gap: 8px; padding: 12px; }
+.customer-form .redeem-code-panel h2 { font-size: 14px; }
+.customer-form .redeem-code-panel .helper { margin: 0; }
+.customer-form textarea { min-height: 130px; }
+.customer-form .renewal-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-width: 520px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.customer-form .renewal-fields button { justify-self: start; }
+.customer-main > .notice { margin: 0 0 10px; padding: 8px 10px; border-radius: 5px; }
+.customer-main > .results { margin: 0 0 10px; gap: 6px; }
+.customer-main .result { padding: 10px 12px; border-radius: 6px; }
+.customer-main .connection { margin-top: 8px; }
+.customer-main .connection strong { margin-top: 2px; font-size: 16px; }
+.customer-main .connection-details { gap: 8px 12px; padding-top: 8px; margin-top: 8px; }
+.customer-main .connection-details dt { font-size: 11px; }
+.customer-main .connection-details dd { gap: 5px; margin-top: 2px; font-size: 11px; }
+.customer-main .connection-details dd .copy { min-height: 26px; padding: 3px 6px; font-size: 10px; }
+
+.auth-shell { width: min(100% - 32px, 400px); min-height: 100vh; margin: 0 auto; padding: 48px 0; }
+.auth-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.auth-header .brand { gap: 8px; color: var(--ink); font-size: 15px; }
+.auth-header .brand-mark { width: 22px; height: 22px; flex-basis: 22px; }
+.auth-header .brand-mark::before { inset: 4px; }
+.auth-header .brand-mark::after { inset: 9px; }
+.auth-product-label { color: var(--muted); font-size: 10px; font-weight: 600; }
+.auth-card { display: grid; gap: 14px; padding: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 2px rgba(15, 23, 42, .04); }
+.auth-heading { display: grid; gap: 4px; }
+.auth-heading .eyebrow { font-size: 10px; }
+.auth-heading h1 { font-size: 21px; }
+.auth-heading .helper { font-size: 12px; }
+.auth-card .form-stack { gap: 10px; }
+.auth-card .form-stack button { width: auto; min-height: 32px; justify-self: start; padding: 4px 16px; font-size: 12px; }
+.auth-back { color: var(--secondary); font-size: 11px; text-decoration: none; }
+.auth-back:hover { color: var(--accent); }
+
+@media (max-width: 900px) {
+  .console .admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .customer-form .redeem-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .customer-app-shell { grid-template-columns: minmax(0, 1fr); }
+  .customer-sidebar { position: sticky; z-index: 4; height: auto; padding: 9px 12px 7px; }
+  .customer-sidebar .brand { padding: 0 0 7px; }
+  .customer-sidebar nav { display: flex; gap: 2px; overflow-x: auto; white-space: nowrap; }
+  .customer-sidebar nav a { min-height: 30px; }
+  .customer-topbar { min-height: 42px; padding-inline: 12px; }
+  .customer-main { padding: 16px 12px 28px; }
+  .console .sidebar-kicker { display: none; }
+  .console .sidebar-navigation { display: flex; gap: 8px; overflow-x: auto; white-space: nowrap; }
+  .console .nav-group { display: flex; flex: 0 0 auto; gap: 4px; }
+  .console .nav-group nav { display: flex; }
+}
+@media (max-width: 520px) {
+  .console .admin-kpis { gap: 6px; }
+  .console .admin-kpi { padding: 8px; }
+  .console .admin-kpi > strong { font-size: 17px; }
+  .console .table-toolbar { align-items: flex-start; flex-direction: column; }
+  .console .toolbar-actions { width: 100%; }
+  .customer-main { padding-inline: 10px; }
+  .customer-page-heading h1 { font-size: 20px; }
+  .customer-main .connection { align-items: flex-start; flex-direction: column; }
+  .customer-main .connection-details { grid-template-columns: minmax(0, 1fr); }
+  .customer-main .connection-details > div:last-child { grid-column: auto; }
+  .auth-shell { padding-top: 32px; }
+  .auth-card { padding: 14px; }
 }
