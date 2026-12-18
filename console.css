@@ -1427,6 +1427,7 @@ th small, td small { display: block; margin-top: 4px; }
 }
 
 @media (max-width: 760px) {
+  .console { align-content: start; }
   .console .sidebar {
     position: sticky;
     top: 0;
@@ -1434,13 +1435,13 @@ th small, td small { display: block; margin-top: 4px; }
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 8px;
     overflow: visible;
     padding: 8px 12px;
     background: #fff;
     border-bottom: 1px solid var(--line);
   }
-  .console .sidebar .brand { padding: 0; }
+  .console .sidebar .brand { padding: 0; color: var(--ink); }
   .console .sidebar-kicker,
   .console .sidebar > .sidebar-navigation { display: none; }
   .console .mobile-navigation { position: relative; display: block; }
@@ -1489,9 +1490,21 @@ th small, td small { display: block; margin-top: 4px; }
     white-space: normal;
   }
   .console .mobile-navigation-panel .nav-group nav a[aria-current="page"] { box-shadow: inset 2px 0 #3b82f6; }
-  .console .topbar { min-height: 48px; padding: 6px 12px; }
+  .console .topbar {
+    position: fixed;
+    top: 8px;
+    right: 80px;
+    z-index: 9;
+    width: auto;
+    min-height: 40px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+  }
+  .console .topbar-context { display: none; }
+  .console .profile-trigger { min-height: 40px; padding-inline: 8px; background: #fff; }
   .console .workspace-body { padding: 14px 12px 28px; }
-  .console .page-heading { align-items: flex-start; }
+  .console .page-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 10px; }
   .console .page-heading > div { min-width: 0; }
   .console .page-heading .button { flex: 0 0 auto; min-height: 40px; }
   .console .page-tabs { gap: 4px; overflow-x: visible; flex-wrap: wrap; }
@@ -1531,7 +1544,7 @@ th small, td small { display: block; margin-top: 4px; }
   .console .migration-table tr,
   .console .license-table tr {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 42px minmax(0, 1fr);
     min-width: 0;
     overflow: hidden;
     background: var(--surface);
@@ -1568,6 +1581,9 @@ th small, td small { display: block; margin-top: 4px; }
   .console .overview-node-table th[scope="row"]::before,
   .console .migration-table th[scope="row"]::before,
   .console .license-table th[scope="row"]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 3px;
     color: var(--muted);
     font-size: 10px;
   }
@@ -1575,7 +1591,11 @@ th small, td small { display: block; margin-top: 4px; }
   .console .overview-node-table td[data-label="管理"] { grid-column: 1 / -1; }
   .console .migration-table td[data-label="节点"],
   .console .migration-table td[data-label="提交时间（UTC+8）"],
-  .console .migration-table td[data-label="操作"] { grid-column: 1 / -1; }
+  .console .migration-table td[data-label="操作"],
+  .console .migration-table td[data-label="实例"],
+  .console .migration-table td[data-label="阶段"],
+  .console .migration-table td[data-label="状态"],
+  .console .migration-table td[data-label="失败次数"] { grid-column: 1 / -1; }
   .console .migration-table tr > th[scope="row"] { grid-column: 1 / -1; }
   .console .license-table td[data-label="选择"] {
     grid-column: 1;
@@ -1590,15 +1610,25 @@ th small, td small { display: block; margin-top: 4px; }
     grid-column: 2;
     grid-row: 1;
     display: block;
+    padding: 10px 8px;
   }
-  .console .license-table td[data-label="期限"] { grid-column: 1; }
-  .console .license-table td[data-label="状态"] { grid-column: 2; }
+  .console .license-table th[data-label="卡密"]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 4px;
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 400;
+  }
+  .console .license-table td[data-label="期限"],
+  .console .license-table td[data-label="状态"],
   .console .license-table td[data-label="雷达实例 / 地址"],
   .console .license-table td[data-label="到期时间（UTC+8）"],
   .console .license-table td[data-label="实时流量"],
   .console .license-table td[data-label="操作"] { grid-column: 1 / -1; }
-  .console .license-table .license-code { align-items: flex-start; flex-wrap: wrap; }
-  .console .license-table .license-code code { min-width: 0; overflow-wrap: anywhere; }
+  .console .license-table .license-code { align-items: center; flex-wrap: nowrap; min-width: 0; }
+  .console .license-table .license-code code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .console .license-table .license-code .copy { flex: 0 0 auto; }
   .console .license-table td[data-label="操作"] { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
   .console .license-table td[data-label="操作"]::before { flex: 0 0 68px; }
   .console .license-table td[data-label="操作"] form { display: inline-flex; max-width: 100%; flex-wrap: wrap; align-items: center; gap: 5px; }
@@ -1607,8 +1637,9 @@ th small, td small { display: block; margin-top: 4px; }
   .console .mobile-license-sort select { width: 100%; }
   .console .license-migration[open] .license-migration-form { position: static; width: min(100%, 240px); min-width: 0; margin-top: 5px; }
   .console .license-migration-form select { width: 100%; min-width: 0; }
+  .console .overview-node-table td.empty,
   .console .license-table td.empty,
-  .console .migration-table td.empty { display: block; grid-column: 1 / -1; }
+  .console .migration-table td.empty { display: block; grid-column: 1 / -1; width: 100%; min-width: 0; text-align: center; }
   .console .admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .console .admin-kpi { min-width: 0; }
   .console .filters { grid-template-columns: minmax(0, 1fr); }
@@ -1636,4 +1667,17 @@ th small, td small { display: block; margin-top: 4px; }
   .console .license-table td { grid-template-columns: minmax(58px, .65fr) minmax(0, 1.35fr); padding: 7px 6px; }
   .console .license-table td[data-label="选择"] { display: flex; }
   .console .admin-kpis { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+  .console #admin-page-renew .page-heading,
+  .console #admin-page-migrations .page-heading,
+  .console #admin-page-security .page-heading { grid-template-columns: minmax(0, 1fr) auto; }
+  .console #admin-page-renew .page-heading > div,
+  .console #admin-page-migrations .page-heading > div,
+  .console #admin-page-security .page-heading > div { grid-column: 1; }
+  .console #admin-page-renew .page-heading .button,
+  .console #admin-page-migrations .page-heading .button,
+  .console #admin-page-security .page-heading .button { grid-column: 2; grid-row: 1; }
+  .console .license-table th[data-label="卡密"] .license-code { flex-wrap: nowrap; }
 }

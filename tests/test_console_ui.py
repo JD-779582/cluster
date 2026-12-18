@@ -115,6 +115,9 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("#activation-license-table td:nth-child(n) { width: auto; }", page)
         self.assertIn(".console .mobile-license-sort { display: flex;", page)
         self.assertIn(".console .migration-table td::before,", page)
+        self.assertIn(".console .overview-node-table td.empty,", page)
+        self.assertIn('.console .sidebar {', page)
+        self.assertIn('align-content: start;', page)
         self.assertIn('<div class="table-wrap node-management-table-wrap"', page)
         self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", page)
         self.assertNotIn(".console .node-management-table table { min-width: 1420px; }", page)
@@ -319,6 +322,23 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn('class="table-wrap migration-table-wrap"', page)
         self.assertIn('data-label="提交时间（UTC+8）"', page)
         self.assertIn('data-label="失败次数"', page)
+        self.assertIn('.console .migration-table td[data-label="实例"],', page)
+
+    def test_empty_node_table_stays_readable_on_mobile(self):
+        page = admin_page(
+            nodes=[],
+            node_counts={},
+            licenses=[],
+            license_counts={"new": 0, "used": 0},
+            is_healthy=lambda node: True,
+            csrf_token="csrf-value",
+            message="",
+            error=False,
+            view="overview",
+        )
+
+        self.assertIn('暂无已接入节点', page)
+        self.assertIn(".console .overview-node-table td.empty,", page)
 
     def test_legacy_card_records_explain_missing_original_code(self):
         page = admin_page(
