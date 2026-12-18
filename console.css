@@ -1505,6 +1505,8 @@ th small, td small { display: block; margin-top: 4px; }
 }
 
 @media (max-width: 640px) {
+  #activation-license-table th:nth-child(n),
+  #activation-license-table td:nth-child(n) { width: auto; }
   .console .overview-node-table-wrap,
   .console .migration-table-wrap,
   .console .license-table-wrap { overflow: visible; }

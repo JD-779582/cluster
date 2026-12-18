@@ -112,6 +112,7 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn(".console .node-management-table td::before {", page)
         self.assertIn(".console .mobile-navigation-panel .sidebar-navigation {", page)
         self.assertIn(".console .license-table tr {", page)
+        self.assertIn("#activation-license-table td:nth-child(n) { width: auto; }", page)
         self.assertIn(".console .mobile-license-sort { display: flex;", page)
         self.assertIn(".console .migration-table td::before,", page)
         self.assertIn('<div class="table-wrap node-management-table-wrap"', page)
