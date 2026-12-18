@@ -1624,6 +1624,7 @@ th small, td small { display: block; margin-top: 4px; }
   .console .license-table td[data-label="状态"],
   .console .license-table td[data-label="雷达实例 / 地址"],
   .console .license-table td[data-label="到期时间（UTC+8）"],
+  .console .license-table td[data-label="流量"],
   .console .license-table td[data-label="实时流量"],
   .console .license-table td[data-label="操作"] { grid-column: 1 / -1; }
   .console .license-table .license-code { align-items: center; flex-wrap: nowrap; min-width: 0; }
