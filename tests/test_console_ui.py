@@ -101,6 +101,8 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn('class="inline-control node-host-form"', page)
         self.assertIn('class="inline-control node-bandwidth-form"', page)
         self.assertIn('class="inline-control node-state-form"', page)
+        self.assertIn('class="mobile-navigation"', page)
+        self.assertIn('class="mobile-navigation-panel"', page)
         self.assertIn(".console .node-management-table table {", page)
         self.assertIn("table-layout: fixed;", page)
         self.assertIn(".console .node-management-table .inline-control { display: flex;", page)
@@ -108,6 +110,11 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn(".console .node-management-table td:nth-child(10) { width: 19.5%; }", page)
         self.assertIn("@media (max-width: 1350px)", page)
         self.assertIn(".console .node-management-table td::before {", page)
+        self.assertIn(".console .mobile-navigation-panel .sidebar-navigation {", page)
+        self.assertIn(".console .license-table tr {", page)
+        self.assertIn(".console .mobile-license-sort { display: flex;", page)
+        self.assertIn(".console .migration-table td::before,", page)
+        self.assertIn('<div class="table-wrap node-management-table-wrap"', page)
         self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", page)
         self.assertNotIn(".console .node-management-table table { min-width: 1420px; }", page)
 
@@ -284,6 +291,8 @@ class CustomerPageTests(unittest.TestCase):
         )
 
         self.assertIn('<details class="license-migration">', page)
+        self.assertIn('class="mobile-license-sort"', page)
+        self.assertIn('<div class="table-wrap license-table-wrap"', page)
         self.assertIn('name="target_node_id"', page)
         self.assertIn(".license-migration-form { position: absolute;", page)
         self.assertIn('id="bulk-migration-target" name="target_node_id"', page)
@@ -291,6 +300,24 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn('name="action" value="bulk_migrate_instances"', page)
         self.assertIn("每个实例会生成独立任务", page)
         self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", page)
+
+    def test_migration_history_includes_mobile_field_labels(self):
+        page = admin_page(
+            nodes=[],
+            node_counts={},
+            licenses=[],
+            license_counts={"new": 0, "used": 0},
+            is_healthy=lambda node: True,
+            csrf_token="csrf-value",
+            message="",
+            error=False,
+            view="migrations",
+            migrations=(("task-123456789", "instance-1", "old-node", "new-node", "prepare", "pending", 0, "2026-12-17T00:00:00+00:00"),),
+        )
+
+        self.assertIn('class="table-wrap migration-table-wrap"', page)
+        self.assertIn('data-label="提交时间（UTC+8）"', page)
+        self.assertIn('data-label="失败次数"', page)
 
     def test_legacy_card_records_explain_missing_original_code(self):
         page = admin_page(

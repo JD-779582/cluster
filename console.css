@@ -410,7 +410,11 @@ th small, td small { display: block; margin-top: 4px; }
   .redeem-code-panel textarea { grid-column: 1 / -1; }
   .redeem-code-panel button { grid-column: 1 / -1; }
 }
+.console .mobile-navigation { display: none; }
+.console .mobile-license-sort { display: none; }
+
 @media (max-width: 760px) {
+  .console .mobile-navigation { display: block; }
   .console { grid-template-columns: minmax(0, 1fr); }
   .sidebar { position: sticky; top: 0; z-index: 4; height: auto; padding: 12px 16px 10px; }
   .sidebar .brand { padding: 0 0 10px; }
@@ -1420,4 +1424,214 @@ th small, td small { display: block; margin-top: 4px; }
   }
   .auth-form-panel { gap: 16px; padding: 22px 20px; }
   .auth-heading h1 { font-size: 23px; }
+}
+
+@media (max-width: 760px) {
+  .console .sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 8;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    overflow: visible;
+    padding: 8px 12px;
+    background: #fff;
+    border-bottom: 1px solid var(--line);
+  }
+  .console .sidebar .brand { padding: 0; }
+  .console .sidebar-kicker,
+  .console .sidebar > .sidebar-navigation { display: none; }
+  .console .mobile-navigation { position: relative; display: block; }
+  .console .mobile-navigation > summary {
+    display: inline-flex;
+    min-height: 40px;
+    align-items: center;
+    padding: 6px 12px;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    list-style: none;
+    cursor: pointer;
+  }
+  .console .mobile-navigation > summary::-webkit-details-marker { display: none; }
+  .console .mobile-navigation[open] > summary { color: var(--accent); background: var(--accent-soft); border-color: #c7d6f4; }
+  .console .mobile-navigation-panel {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 9;
+    width: min(340px, calc(100vw - 24px));
+    max-height: calc(100dvh - 76px);
+    overflow-y: auto;
+    padding: 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, .14);
+  }
+  .console .mobile-navigation-panel .sidebar-navigation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  .console .mobile-navigation-panel .nav-group { display: contents; }
+  .console .mobile-navigation-panel .sidebar-label { display: none; }
+  .console .mobile-navigation-panel .nav-group nav { display: contents; }
+  .console .mobile-navigation-panel .nav-group nav a {
+    display: flex;
+    min-width: 0;
+    min-height: 42px;
+    align-items: center;
+    padding: 8px 9px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    white-space: normal;
+  }
+  .console .mobile-navigation-panel .nav-group nav a[aria-current="page"] { box-shadow: inset 2px 0 #3b82f6; }
+  .console .topbar { min-height: 48px; padding: 6px 12px; }
+  .console .workspace-body { padding: 14px 12px 28px; }
+  .console .page-heading { align-items: flex-start; }
+  .console .page-heading > div { min-width: 0; }
+  .console .page-heading .button { flex: 0 0 auto; min-height: 40px; }
+  .console .page-tabs { gap: 4px; overflow-x: visible; flex-wrap: wrap; }
+  .console .page-tabs a { min-height: 38px; padding: 7px 9px; }
+  .console .table-toolbar { gap: 8px; }
+  .console #delete-selected { align-items: flex-start; flex-wrap: wrap; }
+  .console .bulk-migration-controls { flex: 1 1 100%; flex-wrap: wrap; margin-inline-start: 0; }
+  .console .bulk-migration-controls label { flex: 1 1 100%; white-space: normal; }
+  .console .bulk-migration-controls select { width: 100%; }
+  .console .profile-dropdown { inset-inline-end: 0; max-width: calc(100vw - 24px); }
+}
+
+@media (max-width: 640px) {
+  .console .overview-node-table-wrap,
+  .console .migration-table-wrap,
+  .console .license-table-wrap { overflow: visible; }
+  .console .overview-node-table,
+  .console .migration-table,
+  .console .license-table { overflow: visible; }
+  .console .overview-node-table table,
+  .console .migration-table table,
+  .console .license-table table {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    table-layout: fixed;
+  }
+  .console .overview-node-table thead,
+  .console .migration-table thead,
+  .console .license-table thead { display: none; }
+  .console .overview-node-table tbody,
+  .console .migration-table tbody,
+  .console .license-table tbody { display: grid; gap: 8px; }
+  .console .overview-node-table tr,
+  .console .migration-table tr,
+  .console .license-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    min-width: 0;
+    overflow: hidden;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  .console .overview-node-table tr > th[scope="row"] { grid-column: 1 / -1; }
+  .console .overview-node-table th[scope="row"],
+  .console .migration-table th[scope="row"] { display: grid; gap: 3px; }
+  .console .overview-node-table th,
+  .console .overview-node-table td,
+  .console .migration-table th,
+  .console .migration-table td,
+  .console .license-table th,
+  .console .license-table td {
+    display: grid;
+    grid-template-columns: minmax(68px, .7fr) minmax(0, 1.3fr);
+    align-items: start;
+    gap: 6px;
+    min-width: 0;
+    padding: 8px;
+    border-bottom: 1px solid var(--line);
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .console .overview-node-table td::before,
+  .console .migration-table td::before,
+  .console .license-table td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1.5;
+  }
+  .console .overview-node-table th[scope="row"]::before,
+  .console .migration-table th[scope="row"]::before,
+  .console .license-table th[scope="row"]::before {
+    color: var(--muted);
+    font-size: 10px;
+  }
+  .console .overview-node-table td:nth-child(n) { width: auto; }
+  .console .overview-node-table td[data-label="管理"] { grid-column: 1 / -1; }
+  .console .migration-table td[data-label="节点"],
+  .console .migration-table td[data-label="提交时间（UTC+8）"],
+  .console .migration-table td[data-label="操作"] { grid-column: 1 / -1; }
+  .console .migration-table tr > th[scope="row"] { grid-column: 1 / -1; }
+  .console .license-table td[data-label="选择"] {
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 4px;
+  }
+  .console .license-table td[data-label="选择"]::before { display: none; }
+  .console .license-table th[data-label="卡密"] {
+    grid-column: 2;
+    grid-row: 1;
+    display: block;
+  }
+  .console .license-table td[data-label="期限"] { grid-column: 1; }
+  .console .license-table td[data-label="状态"] { grid-column: 2; }
+  .console .license-table td[data-label="雷达实例 / 地址"],
+  .console .license-table td[data-label="到期时间（UTC+8）"],
+  .console .license-table td[data-label="实时流量"],
+  .console .license-table td[data-label="操作"] { grid-column: 1 / -1; }
+  .console .license-table .license-code { align-items: flex-start; flex-wrap: wrap; }
+  .console .license-table .license-code code { min-width: 0; overflow-wrap: anywhere; }
+  .console .license-table td[data-label="操作"] { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .console .license-table td[data-label="操作"]::before { flex: 0 0 68px; }
+  .console .license-table td[data-label="操作"] form { display: inline-flex; max-width: 100%; flex-wrap: wrap; align-items: center; gap: 5px; }
+  .console .mobile-license-sort { display: flex; align-items: end; gap: 8px; margin: 0 0 8px; }
+  .console .mobile-license-sort label { flex: 1 1 auto; min-width: 0; }
+  .console .mobile-license-sort select { width: 100%; }
+  .console .license-migration[open] .license-migration-form { position: static; width: min(100%, 240px); min-width: 0; margin-top: 5px; }
+  .console .license-migration-form select { width: 100%; min-width: 0; }
+  .console .license-table td.empty,
+  .console .migration-table td.empty { display: block; grid-column: 1 / -1; }
+  .console .admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .console .admin-kpi { min-width: 0; }
+  .console .filters { grid-template-columns: minmax(0, 1fr); }
+  .console .form-grid,
+  .console .renewal-grid,
+  .console .password-grid { grid-template-columns: minmax(0, 1fr); }
+  .console .page-heading { flex-wrap: wrap; }
+  .console .page-heading .button { margin-inline-start: auto; }
+  .console .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .console .metrics div { border-inline-start: 0; }
+  .console .node-record-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .console .node-record-controls { grid-template-columns: minmax(0, 1fr); }
+  .console button,
+  .console .button { min-height: 40px; }
+  .console input,
+  .console select,
+  .console textarea { min-height: 40px; font-size: 16px; }
+}
+
+@media (max-width: 380px) {
+  .console .workspace-body { padding-inline: 8px; }
+  .console .mobile-navigation-panel { width: calc(100vw - 16px); }
+  .console .mobile-navigation-panel .sidebar-navigation { grid-template-columns: minmax(0, 1fr); }
+  .console .license-table th,
+  .console .license-table td { grid-template-columns: minmax(58px, .65fr) minmax(0, 1.35fr); padding: 7px 6px; }
+  .console .license-table td[data-label="选择"] { display: flex; }
+  .console .admin-kpis { grid-template-columns: minmax(0, 1fr); }
 }

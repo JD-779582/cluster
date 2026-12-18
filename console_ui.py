@@ -301,7 +301,8 @@ def table(title, headings, rows, empty, table_class="", table_id=""):
     if not rows:
         rows = [f'<tr data-empty><td class="empty" colspan="{len(headings)}">{empty}</td></tr>']
     id_attribute = f' id="{escape(table_id, quote=True)}"' if table_id else ""
-    return f"""<div class="table-wrap" tabindex="0" role="region" aria-label="{title}">
+    wrapper_class = f"table-wrap {table_class}-wrap" if table_class else "table-wrap"
+    return f"""<div class="{escape(wrapper_class, quote=True)}" tabindex="0" role="region" aria-label="{title}">
       <table{id_attribute} class="{table_class}"><thead><tr>{headers}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>"""
 
 
@@ -574,6 +575,9 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
       </form>"""
 
     def license_list_content(title, count, cards_table, allow_bulk_migration=False):
+        sort_columns = ((1, "卡密"), (2, "期限"), (3, "状态"), (4, "雷达实例"), (5, "到期时间")) if allow_bulk_migration else ((1, "卡密"), (2, "期限"), (3, "状态"))
+        sort_options = "".join(f'<option value="{column}">{label}</option>' for column, label in sort_columns)
+        mobile_sort = f'''<div class="mobile-license-sort"><label>排序字段<select aria-label="卡密列表排序字段">{sort_options}</select></label><button class="secondary" type="button">切换顺序</button></div>'''
         migration_options = "".join(
             f'<option value="{escape(node["id"], quote=True)}">{escape(node["name"])}</option>'
             for node in nodes if is_healthy(node)
@@ -598,6 +602,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
             {bulk_migration_controls}
             <span class="helper" id="license-count" aria-live="polite">显示 {count} 张</span>
           </form>
+          {mobile_sort}
           {cards_table}
           <p class="helper" id="no-matches" hidden>没有符合条件的记录</p>"""
 
@@ -695,6 +700,10 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
     <div class="console">
       <aside class="sidebar">
         <a class="brand brand-link" href="/admin"><span class="brand-mark" aria-hidden="true"></span><span>NexoRadar</span></a>
+        <details class="mobile-navigation">
+          <summary>菜单</summary>
+          <div class="mobile-navigation-panel"><div class="sidebar-navigation">{nav}</div></div>
+        </details>
         <p class="sidebar-kicker">ADMIN PANEL</p>
         <div class="sidebar-navigation">{nav}</div>
       </aside>
@@ -734,11 +743,11 @@ def migration_table(migrations, csrf):
                 <input type="hidden" name="action" value="retry_migration">
                 <input type="hidden" name="job_id" value="{escape(job_id)}">
                 <button class="secondary">重试迁移</button></form>"""
-        rows.append(f"""<tr><th scope="row" class="mono" title="{escape(job_id)}">{escape(job_id[:12])}</th>
-            <td class="mono">{escape(instance_id or '—')}</td><td>{escape(source or '—')} → {escape(target or '—')}</td>
-            <td>{stages.get(phase, '—')}</td><td>{states.get(status, '—')}</td><td>{attempts}</td>
-            <td>{escape(display_time(created))}</td><td>{retry}</td></tr>""")
-    return table("迁移任务", ("任务", "实例", "节点", "阶段", "状态", "失败次数", "提交时间（UTC+8）", "操作"), rows, "暂无迁移任务")
+        rows.append(f"""<tr><th scope="row" class="mono" data-label="任务" title="{escape(job_id)}">{escape(job_id[:12])}</th>
+            <td class="mono" data-label="实例">{escape(instance_id or '—')}</td><td data-label="节点">{escape(source or '—')} → {escape(target or '—')}</td>
+            <td data-label="阶段">{stages.get(phase, '—')}</td><td data-label="状态">{states.get(status, '—')}</td><td data-label="失败次数">{attempts}</td>
+            <td data-label="提交时间（UTC+8）">{escape(display_time(created))}</td><td data-label="操作">{retry}</td></tr>""")
+    return table("迁移任务", ("任务", "实例", "节点", "阶段", "状态", "失败次数", "提交时间（UTC+8）", "操作"), rows, "暂无迁移任务", "migration-table")
 
 
 SCRIPT = """<script>
@@ -891,6 +900,13 @@ if (search) {
         b.cells[column].textContent.trim(), 'zh-CN', {numeric: true},
       ) * (ascending ? 1 : -1));
       body.append(...tableRows);
+    });
+  }
+  for (const toolbar of document.querySelectorAll('.mobile-license-sort')) {
+    toolbar.querySelector('button').addEventListener('click', () => {
+      const column = toolbar.querySelector('select').value;
+      const table = toolbar.nextElementSibling?.querySelector('table.license-table');
+      table?.querySelector(`[data-sort="${column}"]`)?.click();
     });
   }
 }
