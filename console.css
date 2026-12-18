@@ -357,7 +357,7 @@ th small, td small { display: block; margin-top: 4px; }
   .topology-end:first-child { min-width: 140px; }
   .metrics div:first-child { border-inline-start: 0; }
 }
-@media (max-width: 1100px) {
+@media (max-width: 1350px) {
   .console .node-management-table { overflow: visible; }
   .console .node-management-table table,
   .console .node-management-table tbody { display: block; width: 100%; }
@@ -886,31 +886,31 @@ th small, td small { display: block; margin-top: 4px; }
 .console .node-management-table th,
 .console .node-management-table td { padding: 7px 6px; overflow-wrap: anywhere; white-space: normal; }
 .console .node-management-table th:nth-child(1),
-.console .node-management-table td:nth-child(1) { width: 10%; }
+.console .node-management-table td:nth-child(1) { width: 9%; }
 .console .node-management-table th:nth-child(2),
-.console .node-management-table td:nth-child(2) { width: 8%; }
+.console .node-management-table td:nth-child(2) { width: 7%; }
 .console .node-management-table th:nth-child(3),
-.console .node-management-table td:nth-child(3) { width: 8%; }
+.console .node-management-table td:nth-child(3) { width: 7%; }
 .console .node-management-table th:nth-child(4),
 .console .node-management-table td:nth-child(4),
 .console .node-management-table th:nth-child(5),
 .console .node-management-table td:nth-child(5),
 .console .node-management-table th:nth-child(6),
-.console .node-management-table td:nth-child(6) { width: 5.5%; }
+.console .node-management-table td:nth-child(6) { width: 4.5%; }
 .console .node-management-table th:nth-child(7),
-.console .node-management-table td:nth-child(7) { width: 15%; }
+.console .node-management-table td:nth-child(7) { width: 20%; }
 .console .node-management-table th:nth-child(8),
-.console .node-management-table td:nth-child(8) { width: 16%; }
+.console .node-management-table td:nth-child(8) { width: 13%; }
 .console .node-management-table th:nth-child(9),
-.console .node-management-table td:nth-child(9) { width: 12%; }
+.console .node-management-table td:nth-child(9) { width: 11%; }
 .console .node-management-table th:nth-child(10),
-.console .node-management-table td:nth-child(10) { width: 14.5%; }
+.console .node-management-table td:nth-child(10) { width: 19.5%; }
 .console .node-table-name { color: var(--ink); font-size: 12px; font-weight: 500; }
 .console .node-management-table th[scope="row"] small,
 .console .overview-node-table th[scope="row"] small { margin-top: 3px; font-size: 10px; }
 .console .node-api-cell { max-width: none; overflow-wrap: anywhere; }
 .console .inline-control { gap: 4px; }
-.console .node-management-table .inline-control { width: 100%; min-width: 0; flex-wrap: nowrap; }
+.console .node-management-table .inline-control { display: flex; align-items: center; width: 100%; min-width: 0; flex-wrap: nowrap; }
 .console .inline-control input,
 .console .inline-control select { min-height: 28px; padding: 3px 6px; font-size: 11px; }
 .console .node-management-table .inline-control input[name="public_host"] { width: 1px; min-width: 0; flex: 1 1 auto; }
