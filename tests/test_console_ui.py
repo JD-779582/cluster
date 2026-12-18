@@ -101,6 +101,11 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn('class="inline-control node-host-form"', page)
         self.assertIn('class="inline-control node-bandwidth-form"', page)
         self.assertIn('class="inline-control node-state-form"', page)
+        self.assertIn(".console .node-management-table table {", page)
+        self.assertIn("table-layout: fixed;", page)
+        self.assertIn(".console .node-management-table td::before {", page)
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", page)
+        self.assertNotIn(".console .node-management-table table { min-width: 1420px; }", page)
 
     def test_admin_pages_have_separate_navigation_and_profile_menu(self):
         page = admin_page(
