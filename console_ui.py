@@ -184,16 +184,29 @@ def customer_page(mode, message, results, error, node_options=()):
     if mode == "login":
         title = "管理员登录"
         return document(title, f"""<main class="auth-shell">
-          <header class="auth-header">{BRAND}<span class="auth-product-label">ADMIN PANEL</span></header>
+          <header class="auth-header">{BRAND}<span class="auth-product-label">集群控制台</span></header>
           <section class="auth-card" aria-labelledby="auth-title">
-            <div class="auth-heading"><p class="eyebrow">集群控制台</p><h1 id="auth-title">管理员登录</h1><p class="helper">管理雷达节点、实例和卡密</p></div>
-            {notice(message, error=True)}
-            <form class="form-stack" method='post' action='/admin'>
-              <label>管理员密码<input name="password" type="password" autocomplete="current-password" required></label>
-              <button>登录</button>
-            </form>
-            <a class="auth-back" href="/">返回卡密兑换</a>
+            <aside class="auth-context">
+              <p class="auth-context-label">NexoRadar / 管理</p>
+              <h2>集群控制台</h2>
+              <p>集中管理雷达节点、服务实例与卡密。</p>
+              <ul class="auth-capabilities">
+                <li><span>01</span>节点状态与容量</li>
+                <li><span>02</span>卡密和实例管理</li>
+                <li><span>03</span>迁移与服务续期</li>
+              </ul>
+            </aside>
+            <div class="auth-form-panel">
+              <div class="auth-heading"><p class="eyebrow">管理员入口</p><h1 id="auth-title">登录管理面板</h1><p class="helper">输入管理员密码以继续</p></div>
+              {notice(message, error=True)}
+              <form class="form-stack" method='post' action='/admin'>
+                <label>管理员密码<input name="password" type="password" autocomplete="current-password" required></label>
+                <button>登录</button>
+              </form>
+              <a class="auth-back" href="/">返回用户兑换</a>
+            </div>
           </section>
+          <p class="auth-footnote">仅供授权管理员使用</p>
         </main>""")
 
     renewing = mode == "renew"

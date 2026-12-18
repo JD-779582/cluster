@@ -163,10 +163,12 @@ class CustomerPageTests(unittest.TestCase):
 
         self.assertIn('class="auth-shell"', page)
         self.assertIn('class="auth-card"', page)
-        self.assertIn("ADMIN PANEL", page)
+        self.assertIn('class="auth-context"', page)
+        self.assertIn('class="auth-form-panel"', page)
+        self.assertIn("集群控制台", page)
         self.assertIn('name="password"', page)
         self.assertIn('action=\'/admin\'', page)
-        self.assertIn("返回卡密兑换", page)
+        self.assertIn("返回用户兑换", page)
 
     def test_customer_redeem_uses_data_dense_service_shell(self):
         page = customer_page("redeem", "", (), False)
