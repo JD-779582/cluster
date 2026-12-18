@@ -684,13 +684,17 @@ th small, td small { display: block; margin-top: 4px; }
   --warn-soft: #faf4e8;
   --bad: #a73f42;
   --bad-soft: #f9eded;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  align-items: stretch;
   min-height: 100vh;
   background-color: var(--canvas);
   background-image:
-    linear-gradient(rgba(42, 53, 67, .035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(42, 53, 67, .035) 1px, transparent 1px);
-  background-size: 24px 24px;
+    linear-gradient(rgba(42, 53, 67, .014) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(42, 53, 67, .014) 1px, transparent 1px);
+  background-size: 32px 32px;
 }
+.console .workspace { min-width: 0; }
 
 .console .sidebar {
   z-index: 4;
@@ -699,7 +703,7 @@ th small, td small { display: block; margin-top: 4px; }
   background: #111827;
   border-inline-end: 1px solid #273244;
 }
-.console .sidebar .brand { padding: 4px 10px 22px; font-size: 16px; }
+.console .sidebar .brand { padding: 4px 10px 22px; color: #e8edf4; font-size: 16px; }
 .console .sidebar .brand-mark { color: #91aee8; }
 .console .sidebar-kicker { margin: -12px 10px 20px; color: #8793a5; font-size: 10px; font-weight: 500; }
 .console .sidebar-navigation { display: grid; gap: 16px; }
@@ -775,17 +779,25 @@ th small, td small { display: block; margin-top: 4px; }
 .console .page-heading > div { gap: 4px; }
 .console .page-heading .eyebrow { color: var(--muted); font-size: 11px; }
 .console .page-description { color: var(--secondary); font-size: 12px; }
-.console .admin-kpis { gap: 8px; margin-bottom: 12px; }
+.console .admin-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 10px;
+  margin-bottom: 16px;
+}
 .console .admin-kpi {
+  min-width: 0;
   gap: 6px;
-  padding: 12px 14px;
+  min-height: 80px;
+  padding: 14px 16px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 5px;
   box-shadow: 0 1px 1px rgba(23, 32, 45, .025);
 }
-.console .admin-kpi > span { font-size: 11px; }
-.console .admin-kpi > strong { font-size: 22px; }
+.console .admin-kpi > span { color: var(--secondary); font-size: 12px; }
+.console .admin-kpi > strong { font-size: 24px; }
 .console .panel,
 .console .node-record,
 .console .overview-data {
@@ -1105,6 +1117,7 @@ th small, td small { display: block; margin-top: 4px; }
 @media (max-width: 900px) {
   .console .workspace-body { padding: 20px 16px 32px; }
   .console .overview-data { grid-template-columns: 1fr; }
+  .console { grid-template-columns: 220px minmax(0, 1fr); }
   .console .admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .console .node-record-controls { gap: 8px; }
   .customer-form .redeem-layout { grid-template-columns: minmax(0, 1fr); }
@@ -1127,8 +1140,9 @@ th small, td small { display: block; margin-top: 4px; }
 }
 @media (max-width: 520px) {
   .console .admin-kpis { gap: 6px; }
-  .console .admin-kpi { padding: 9px; }
-  .console .admin-kpi > strong { font-size: 17px; }
+  .console .admin-kpis { grid-template-columns: minmax(0, 1fr); }
+  .console .admin-kpi { min-height: 68px; padding: 10px 12px; }
+  .console .admin-kpi > strong { font-size: 20px; }
   .console .table-toolbar { align-items: flex-start; flex-direction: column; }
   .console .toolbar-actions { width: 100%; }
   .console .workspace-body { padding-inline: 10px; }

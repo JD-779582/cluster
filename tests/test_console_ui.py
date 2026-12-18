@@ -156,6 +156,10 @@ class CustomerPageTests(unittest.TestCase):
 
         self.assertIn('<article class="admin-kpi"><span>有效实例</span><strong class="mono">1</strong></article>', page)
         self.assertIn('<article class="admin-kpi"><span>未使用卡密</span><strong class="mono">2</strong></article>', page)
+        self.assertIn(".console .admin-kpis {", page)
+        self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr));", page)
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", page)
+        self.assertIn("background-size: 32px 32px;", page)
         self.assertNotIn("卡密 · 已使用", page)
 
     def test_customer_login_uses_compact_admin_auth_layout(self):
