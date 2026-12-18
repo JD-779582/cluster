@@ -627,7 +627,19 @@ th small, td small { display: block; margin-top: 4px; }
 .console .state { gap: 5px; font-size: 11px; }
 .console .state::before { width: 6px; height: 6px; }
 .console .filters { gap: 8px; margin-bottom: 8px; }
-.console #delete-selected { gap: 8px; margin-bottom: 8px; }
+.console #delete-selected {
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.console .bulk-migration-controls { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.console .bulk-migration-controls label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.console .bulk-migration-controls select { width: min(220px, 25vw); min-height: 30px; padding-block: 4px; }
+.console #license-count { margin-inline-start: 4px; white-space: nowrap; }
 
 .console .node-record-list { gap: 8px; }
 .console .node-record { padding: 14px; }
@@ -1146,6 +1158,10 @@ th small, td small { display: block; margin-top: 4px; }
   .console .table-toolbar { align-items: flex-start; flex-direction: column; }
   .console .toolbar-actions { width: 100%; }
   .console .workspace-body { padding-inline: 10px; }
+  .console .bulk-migration-controls { flex: 1 1 100%; margin-inline-start: 0; }
+  .console .bulk-migration-controls label { flex: 1 1 auto; min-width: 0; }
+  .console .bulk-migration-controls select { width: 100%; min-width: 0; }
+  .console #license-count { margin-inline-start: auto; }
   .customer-app-shell { padding-bottom: 16px; }
   .customer-topbar { padding: 8px 10px; }
   .customer-topbar-inner {

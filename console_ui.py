@@ -457,7 +457,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
             )
             instance_label = escape(address or node_id or "—")
             instance_title = " ".join(value for value in (node_id, container_name, address) if value)
-            activation_rows.append(f"""<tr data-kind="activation" data-status="{escape(state)}">
+            activation_rows.append(f"""<tr data-kind="activation" data-status="{escape(state)}" data-node-id="{escape(node_id or '', quote=True)}" data-instance-state="{escape(instance_state or '', quote=True)}">
               <td data-label="选择">{checkbox}</td>
               <th scope="row" data-label="卡密">{code_cell}</th>
               <td data-label="期限">{days} 天</td>
@@ -573,7 +573,18 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         <div class="issue-submit"><button>生成卡密</button><p class="helper">完整卡密会加密保存，可在开通卡密或续费卡密列表复制</p></div>
       </form>"""
 
-    def license_list_content(title, count, cards_table):
+    def license_list_content(title, count, cards_table, allow_bulk_migration=False):
+        migration_options = "".join(
+            f'<option value="{escape(node["id"], quote=True)}">{escape(node["name"])}</option>'
+            for node in nodes if is_healthy(node)
+        )
+        bulk_migration_controls = f"""<div class="bulk-migration-controls">
+              <span class="helper">运行中实例，最多 100 个</span>
+              <label>迁移到<select id="bulk-migration-target" name="target_node_id" aria-label="批量迁移目标节点">
+                <option value="">选择目标节点</option>{migration_options}
+              </select></label>
+              <button type="submit" name="action" value="bulk_migrate_instances" class="secondary" data-bulk-action="bulk_migrate_instances">批量迁移</button>
+            </div>""" if allow_bulk_migration and migration_options else ""
         return f"""
           <div class="page-heading"><div><p class="eyebrow">卡密管理</p><h1>{title}</h1><p class="page-description">本页 {count} 张{ '，已开通卡密关联雷达实例与到期时间' if title == '开通卡密与实例' else ''}</p></div><a class="secondary button" href="{return_path}">刷新列表</a></div>
           {notice(message, error)}
@@ -582,16 +593,16 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
             <label>状态<select id="license-status"><option value="">全部状态</option>{status_options}</select></label>
           </div>
           <form id="delete-selected" method="post" action="/admin" hidden>{csrf}
-            <input type="hidden" name="action" value="delete_selected">
             <label><input id="select-page" type="checkbox"> 全选当前结果</label>
-            <button type="submit" class="danger" disabled>删除所选</button>
+            <button type="submit" name="action" value="delete_selected" class="danger" data-bulk-action="delete_selected" disabled>删除所选</button>
+            {bulk_migration_controls}
             <span class="helper" id="license-count" aria-live="polite">显示 {count} 张</span>
           </form>
           {cards_table}
           <p class="helper" id="no-matches" hidden>没有符合条件的记录</p>"""
 
     activation_content = f"""
-      {license_list_content('开通卡密与实例', activation_count, activation_table)}"""
+      {license_list_content('开通卡密与实例', activation_count, activation_table, allow_bulk_migration=True)}"""
     renewal_cards_content = f"""
       {license_list_content('续费卡密', renewal_count, renewal_table)}"""
 
@@ -798,15 +809,24 @@ if (search) {
   const rows = tables.flatMap(table => [...table.querySelectorAll('tr[data-status]')]);
   const bulk = document.querySelector('#delete-selected');
   const selectPage = document.querySelector('#select-page');
+  const migrationTarget = document.querySelector('#bulk-migration-target');
   const boxes = rows.flatMap(row => [...row.querySelectorAll('input[name=license_ids]')]);
   const visibleBoxes = () => boxes.filter(box => !box.closest('tr').hidden);
   function syncSelection() {
     const visible = visibleBoxes();
-    const count = visible.filter(box => box.checked).length;
+    const selected = boxes.filter(box => box.checked);
+    const count = selected.length;
     selectPage.disabled = !visible.length;
     selectPage.checked = count > 0 && count === visible.length;
     selectPage.indeterminate = count > 0 && count < visible.length;
-    bulk.querySelector('button').disabled = !count;
+    bulk.querySelectorAll('[data-bulk-action]').forEach(button => {
+      button.disabled = !count || (button.dataset.bulkAction === 'bulk_migrate_instances' && count > 100);
+    });
+    if (migrationTarget) {
+      const sourceNodes = new Set(selected.map(box => box.closest('tr').dataset.nodeId).filter(Boolean));
+      for (const option of migrationTarget.options) option.disabled = option.value && sourceNodes.has(option.value);
+      if (migrationTarget.selectedOptions[0]?.disabled) migrationTarget.value = '';
+    }
   }
   if (rows.length) bulk.hidden = false;
   selectPage.addEventListener('change', () => {
@@ -815,6 +835,28 @@ if (search) {
   });
   boxes.forEach(box => box.addEventListener('change', syncSelection));
   bulk.addEventListener('submit', event => {
+    const action = event.submitter?.value || 'delete_selected';
+    if (action === 'bulk_migrate_instances') {
+      const selected = boxes.filter(box => box.checked);
+      const invalidSelection = selected.some(box => {
+        const row = box.closest('tr');
+        return row.dataset.status !== 'used' || row.dataset.instanceState !== 'active' || !row.dataset.nodeId;
+      });
+      if (invalidSelection) {
+        event.preventDefault();
+        window.alert('批量迁移仅支持已开通且运行中的实例，请取消未使用、暂停或过期卡密。');
+        return;
+      }
+      if (!migrationTarget.value) {
+        event.preventDefault();
+        window.alert('请选择目标节点。');
+        migrationTarget.focus();
+        return;
+      }
+      const targetName = migrationTarget.selectedOptions[0].textContent;
+      if (!confirm(`将 ${selected.length} 个实例迁移到「${targetName}」。每个实例会生成独立任务，新容器启动后再清理旧容器。继续？`)) event.preventDefault();
+      return;
+    }
     if (!confirm('删除所选卡密及其关联的雷达实例？此操作无法撤销。')) event.preventDefault();
   });
   if (rows.length) document.querySelector('.filters').hidden = false;

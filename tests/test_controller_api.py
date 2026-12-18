@@ -41,6 +41,7 @@ class FakeTransaction:
     STATE_FIELDS = (
         "enrollment_used", "token_hash", "enabled", "active_instances", "api_ok",
         "api_checked_at", "state_updates", "licenses", "license_ids", "instances",
+        "jobs",
     )
 
     def __init__(self, database):
@@ -82,6 +83,7 @@ class FakeDatabase:
         self.license_ids = {}
         self.active_instances = {}
         self.instances = {}
+        self.jobs = []
         self.sched_instance_counts = []
         self.sched_migration_counts = []
         self.node_traffic_rows = []
@@ -428,6 +430,75 @@ class ControllerApiTests(unittest.TestCase):
         self.assertEqual(app.db.active_instances, 6)
         self.assertIsNotNone(app.db.api_checked_at)
 
+    def test_bulk_migration_reserves_capacity_and_enqueues_each_instance_atomically(self):
+        app = self.controller
+        self.addCleanup(setattr, app, "db", app.db)
+        database = FakeDatabase()
+        app.db = database
+        future = (app.now_utc() + app.timedelta(days=10)).isoformat(timespec="seconds")
+        valid_rows = [
+            ("license-a", "instance-a", "source-a", "used", "active", future, "a" * 64),
+            ("license-b", "instance-b", "source-b", "used", "active", future, "b" * 64),
+        ]
+        original_execute = database.execute
+
+        def execute(query, params=None):
+            normalized = " ".join(query.lower().split())
+            if normalized.startswith("select l.id,i.id,i.node_id,l.status,i.status,i.expires_at,i.container_id"):
+                return FakeResult(rows=valid_rows)
+            if normalized.startswith("insert into jobs("):
+                database.jobs.append(params)
+                return FakeResult((params[0],))
+            return original_execute(query, params)
+
+        with unittest.mock.patch.object(database, "execute", side_effect=execute):
+            job_ids = app.enqueue_migration_batch(["license-b", "license-a"], "target")
+
+        self.assertEqual(len(job_ids), 2)
+        self.assertEqual(len(database.jobs), 2)
+        self.assertEqual({job[2] for job in database.jobs}, {"license-a", "license-b"})
+        self.assertEqual({job[3] for job in database.jobs}, {"instance-a", "instance-b"})
+        self.assertEqual({job[4] for job in database.jobs}, {"target"})
+        self.assertEqual({job[5] for job in database.jobs}, {"source-a", "source-b"})
+        self.assertEqual(database.transaction_count, 1)
+
+        database.jobs.clear()
+        valid_rows[1] = ("license-b", "instance-b", "source-b", "used", "paused", future, "b" * 64)
+        with unittest.mock.patch.object(database, "execute", side_effect=execute):
+            with self.assertRaisesRegex(ValueError, "正在运行"):
+                app.enqueue_migration_batch(["license-a", "license-b"], "target")
+        self.assertEqual(database.jobs, [])
+
+    def test_bulk_migration_form_submits_selected_licenses_and_target(self):
+        app = self.controller
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/admin"
+        raw = ("action=bulk_migrate_instances&csrf_token=test-csrf&return_to=%2Fadmin%2Flicenses"
+               "&target_node_id=target&license_ids=license-a&license_ids=license-b").encode()
+        request.rfile = io.BytesIO(raw)
+        request.headers = {"Content-Length": str(len(raw))}
+        request.is_admin = lambda: True
+        request.csrf_valid = lambda form: form.get("csrf_token") == ["test-csrf"]
+        request.redirect_admin = lambda message: setattr(request, "redirected", message)
+        request.send_admin_page = lambda message, status=200: setattr(request, "response", (status, message))
+
+        with unittest.mock.patch.object(app, "enqueue_migration_batch", return_value=["job-a", "job-b"]) as enqueue:
+            app.Handler.do_POST(request)
+
+        enqueue.assert_called_once_with(["license-a", "license-b"], "target")
+        self.assertIn("已提交 2 个迁移任务", request.redirected)
+
+    def test_bulk_migration_checks_total_target_capacity_before_loading_instances(self):
+        app = self.controller
+        self.addCleanup(setattr, app, "db", app.db)
+        database = FakeDatabase()
+        app.db = database
+        with unittest.mock.patch.object(app, "locked_node_capacity", return_value=False) as capacity:
+            with self.assertRaisesRegex(ValueError, "容量不足"):
+                app.enqueue_migration_batch(["license-a", "license-b"], "target")
+        capacity.assert_called_once_with(database, "target", requested_slots=2)
+        self.assertEqual(database.jobs, [])
+
     def test_node_api_probe_failure_marks_node_unavailable(self):
         app = self.controller
         app.db = FakeDatabase()
@@ -460,7 +531,9 @@ class ControllerApiTests(unittest.TestCase):
         handler = app.Handler.__new__(app.Handler)
         handler.client_address = ("127.0.0.1", 5000)
         handler.headers = {"X-Forwarded-For": "203.0.113.99"}
-        self.assertEqual(handler.client_ip(), "203.0.113.99")
+        trusted_loopback = [app.ipaddress.ip_network("127.0.0.1/32")]
+        with unittest.mock.patch.object(app, "TRUSTED_PROXY_NETWORKS", trusted_loopback):
+            self.assertEqual(handler.client_ip(), "203.0.113.99")
 
     def test_used_license_retrieval_returns_saved_address_without_creating(self):
         app = self.controller
@@ -895,8 +968,8 @@ class ControllerApiTests(unittest.TestCase):
         self.assertIn("i.status in ('active','paused')", count_query)
         self.assertIn("i.expires_at::timestamptz > now()", count_query)
         self.assertIn("(select count(*) from licenses where status='new')", count_query)
-        self.assertIn("<dt>有效实例</dt><dd>1</dd>", page)
-        self.assertIn("<dt>未使用卡密</dt><dd>2</dd>", page)
+        self.assertIn('<article class="admin-kpi"><span>有效实例</span><strong class="mono">1</strong></article>', page)
+        self.assertIn('<article class="admin-kpi"><span>未使用卡密</span><strong class="mono">2</strong></article>', page)
         self.assertNotIn("卡密 · 已使用", page)
 
     def test_node_domain_edit_updates_existing_addresses_without_editing_agent_url(self):

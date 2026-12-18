@@ -277,6 +277,11 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn('<details class="license-migration">', page)
         self.assertIn('name="target_node_id"', page)
         self.assertIn(".license-migration-form { position: absolute;", page)
+        self.assertIn('id="bulk-migration-target" name="target_node_id"', page)
+        self.assertIn('data-bulk-action="bulk_migrate_instances"', page)
+        self.assertIn('name="action" value="bulk_migrate_instances"', page)
+        self.assertIn("每个实例会生成独立任务", page)
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", page)
 
     def test_legacy_card_records_explain_missing_original_code(self):
         page = admin_page(

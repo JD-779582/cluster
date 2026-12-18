@@ -435,8 +435,10 @@ def is_healthy(node):
     )
 
 
-def locked_node_capacity(connection, node_id):
+def locked_node_capacity(connection, node_id, requested_slots=1):
     """Call inside the transaction that reserves capacity for a new instance."""
+    if not isinstance(requested_slots, int) or requested_slots < 1:
+        return False
     node = connection.execute(
         """select id,api_url,capacity,active_instances,enabled,state,last_seen,api_ok,api_checked_at
         from nodes where id=%s for update""", (node_id,),
@@ -458,7 +460,7 @@ def locked_node_capacity(connection, node_id):
         """select count(*) from jobs where node_id=%s and job_type='migrate' and phase='prepare'
         and status in ('pending','running','needs_attention')""", (node_id,),
     ).fetchone()[0]
-    return max(occupied, node["active_instances"]) + incoming < node["capacity"]
+    return max(occupied, node["active_instances"]) + incoming + requested_slots <= node["capacity"]
 
 
 def probe_node(node):
@@ -855,6 +857,55 @@ def enqueue_migration(license_id, expected_source, target_id):
         if not inserted:
             raise ValueError("该实例已有迁移或旧容器清理任务")
     return job_id
+
+
+def enqueue_migration_batch(license_ids, target_id):
+    """Atomically reserve a target slot and enqueue one migration per instance."""
+    selected_ids = list(dict.fromkeys(str(value).strip() for value in license_ids if str(value).strip()))
+    if not 1 <= len(selected_ids) <= 100:
+        raise ValueError("请选择 1 到 100 个开通卡密进行迁移")
+    if not target_id:
+        raise ValueError("请选择目标节点")
+
+    with db_lock, db.transaction():
+        if not locked_node_capacity(db, target_id, requested_slots=len(selected_ids)):
+            raise ValueError("目标节点离线、暂停调度或剩余容量不足")
+
+        instances = db.execute(
+            """select l.id,i.id,i.node_id,l.status,i.status,i.expires_at,i.container_id
+               from licenses l join instances i on i.license_id=l.id
+               where l.id=any(%s) and l.kind='activation'
+               order by l.id for update of l,i""",
+            (selected_ids,),
+        ).fetchall()
+        if len(instances) != len(selected_ids):
+            raise ValueError("所选卡密中包含不存在或未开通的实例，请刷新后重试")
+
+        timestamp = now_utc().isoformat(timespec="seconds")
+        jobs = []
+        for license_id, instance_id, source_id, license_status, instance_status, expires_at, container_id in instances:
+            if license_status != "used" or instance_status != "active":
+                raise ValueError("批量迁移仅支持已开通且正在运行的实例")
+            if source_id == target_id:
+                raise ValueError("目标节点与所选实例的当前节点相同")
+            if not expires_at or datetime.fromisoformat(expires_at) <= now_utc():
+                raise ValueError("所选实例中包含已到期的服务")
+            if not re.fullmatch(r"[0-9a-f]{64}", container_id or ""):
+                raise ValueError("所选实例中有容器身份无法验证的项目")
+            job_id = secrets.token_hex(16)
+            jobs.append((job_id, license_id, instance_id, source_id, container_id))
+
+        for job_id, license_id, instance_id, source_id, container_id in jobs:
+            inserted = db.execute(
+                """insert into jobs(id,job_type,idempotency_key,license_id,instance_id,node_id,
+                   source_node_id,source_container_id,status,created_at)
+                   values(%s,'migrate',%s,%s,%s,%s,%s,%s,'pending',%s)
+                   on conflict do nothing returning id""",
+                (job_id, job_id, license_id, instance_id, target_id, source_id, container_id, timestamp),
+            ).fetchone()
+            if not inserted:
+                raise ValueError("所选实例中有项目已在迁移或等待容器清理，请刷新后重试")
+    return [job_id for job_id, *_ in jobs]
 
 
 def migration_source_matches(instance, source_id, container_id):
@@ -1456,6 +1507,12 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as error:
                     return self.send_admin_page(str(error), 409)
                 return self.redirect_admin(f"迁移任务已提交（{job_id[:12]}）")
+            if action == "bulk_migrate_instances":
+                try:
+                    job_ids = enqueue_migration_batch(form.get("license_ids", []), form.get("target_node_id", [""])[0].strip())
+                except ValueError as error:
+                    return self.send_admin_page(str(error), 409)
+                return self.redirect_admin(f"已提交 {len(job_ids)} 个迁移任务，可在迁移任务页面查看各实例进度")
             if action == "retry_migration":
                 job_id = form.get("job_id", [""])[0]
                 with db_lock:
