@@ -94,8 +94,9 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("客户连接地址", page)
         self.assertIn('name="public_host"', page)
         self.assertIn('name="bandwidth_mbps"', page)
-        self.assertIn('name="api_url"', page)
-        self.assertIn('name="action" value="set_node_api_url"', page)
+        self.assertIn('class="mono node-api-cell node-api-address">https://control.internal</span>', page)
+        self.assertNotIn('class="inline-control node-api-form"', page)
+        self.assertNotIn("验证并保存", page)
         self.assertIn('name="state"', page)
         self.assertIn("东京", page)
         self.assertIn("18.5%", page)
@@ -397,7 +398,9 @@ class CustomerPageTests(unittest.TestCase):
             is_healthy=lambda node: False, csrf_token="csrf-value", message="", error=False, view="nodes",
         )
         self.assertIn('<small class="node-api-warning">', nodes_page)
-        self.assertIn('name="action" value="set_node_api_url"', nodes_page)
+        self.assertIn('class="mono node-api-cell node-api-address">http://127.0.0.1:8081</span>', nodes_page)
+        self.assertNotIn('class="inline-control node-api-form"', nodes_page)
+        self.assertIn("云汐雷达 Yunsea", nodes_page)
 
     def test_failed_source_cleanup_offers_explicit_manual_completion(self):
         page = admin_page(

@@ -39,7 +39,7 @@ class FakeResult:
 
 class FakeTransaction:
     STATE_FIELDS = (
-        "enrollment_used", "token_hash", "enabled", "active_instances", "api_ok",
+        "enrollment_used", "token_hash", "enabled", "active_instances", "api_ok", "registered_node_api_url",
         "api_checked_at", "state_updates", "licenses", "license_ids", "instances",
         "jobs",
     )
@@ -64,6 +64,7 @@ class FakeDatabase:
         self.enrollment_hash = ""
         self.enrollment_node = ""
         self.enrollment_api_url = "https://node.example.test"
+        self.registered_node_api_url = None
         self.enrollment_bandwidth_mbps = 100
         self.enrollment_insert_params = None
         self.node_insert_params = None
@@ -121,8 +122,11 @@ class FakeDatabase:
             if not self.enrollment_used:
                 return FakeResult()
             return FakeResult((self.enrollment_used_at,self.enrollment_api_url,self.token_hash,"203.0.113.10",9000,25000))
+        if query.startswith("select api_url from nodes where id="):
+            return FakeResult((self.registered_node_api_url,) if self.registered_node_api_url is not None else None)
         if query.startswith("insert into nodes"):
             self.token_hash = params[3]
+            self.registered_node_api_url = params[2]
             self.node_insert_params = params
             return FakeResult()
         if query.startswith("insert into enrollment_tokens"):
@@ -403,25 +407,40 @@ class ControllerApiTests(unittest.TestCase):
                 app.node_request(node, "GET", "/v1/health")
         urlopen.assert_not_called()
 
-    def test_update_node_api_url_probes_node_before_saving(self):
+    def test_admin_rejects_legacy_node_api_url_change_action(self):
         app = self.controller
         app.db = FakeDatabase()
-        api_url = "https://legacy-api.example.test"
-        node = {"id": "legacy-node", "api_url": "http://127.0.0.1:8081"}
-        with unittest.mock.patch.object(app, "node_rows", return_value=[node]), \
-             unittest.mock.patch.object(app, "node_request", return_value=(200, {"node_id": "legacy-node", "active_instances": 46})) as probe:
-            app.update_node_api_url("legacy-node", api_url)
-        probe.assert_called_once_with({"id": "legacy-node", "api_url": api_url}, "GET", "/v1/health")
-        self.assertTrue(any(query.startswith("update nodes set api_url=") for query in app.db.statements))
+        app.sessions["readonly-api-session"] = "readonly-api-csrf"
+        request = self.make_admin_form({
+            "action": "set_node_api_url", "csrf_token": "readonly-api-csrf",
+            "node_id": "legacy-node", "api_url": "https://changed-api.example.test",
+        })
+        request.token_from_cookie = lambda: "readonly-api-session"
+        request.send_admin_page = lambda message, status=200: setattr(request, "response", (status, message))
 
-    def test_update_node_api_url_rejects_node_id_mismatch_without_saving(self):
+        app.Handler.do_POST(request)
+
+        self.assertEqual(request.response, (409, "节点控制 API 仅允许查看，不能在面板中修改"))
+        self.assertFalse(any(query.lower().startswith("update nodes set api_url=") for query in app.db.statements))
+
+    def test_existing_node_enrollment_cannot_change_control_api_address(self):
         app = self.controller
         app.db = FakeDatabase()
-        with unittest.mock.patch.object(app, "node_rows", return_value=[{"id": "legacy-node"}]), \
-             unittest.mock.patch.object(app, "node_request", return_value=(200, {"node_id": "other-node"})):
-            with self.assertRaisesRegex(ValueError, "节点 ID 不匹配"):
-                app.update_node_api_url("legacy-node", "https://legacy-api.example.test")
-        self.assertFalse(any(query.startswith("update nodes set api_url=") for query in app.db.statements))
+        app.db.enrollment_hash = hashlib.sha256(b"fixed-api-enrollment").hexdigest()
+        app.db.enrollment_node = "radar-a"
+        app.db.enrollment_api_url = "https://new-api.example.test"
+        app.db.registered_node_api_url = "https://original-api.example.test"
+        request = self.make_request("/api/node-enroll", {
+            "code": "fixed-api-enrollment", "node_id": "radar-a",
+            "api_url": "https://new-api.example.test",
+        })
+
+        app.Handler.do_POST(request)
+
+        self.assertEqual(request.response[0], 400)
+        self.assertIn("control API address cannot be changed", request.response[1]["error"])
+        self.assertFalse(app.db.enrollment_used)
+        self.assertFalse(any(query.startswith("insert into nodes") for query in app.db.statements))
 
     def test_renewal_instance_lookup_requires_used_activation_card(self):
         app = self.controller

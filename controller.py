@@ -351,27 +351,6 @@ def node_request(node, method, path, body=None):
         raise NodeRequestError(error.code, detail) from error
 
 
-def update_node_api_url(node_id, api_url):
-    api_url = api_url.strip()
-    if not valid_node_api_url(api_url):
-        raise ValueError("控制 API 需填写可从中央面板访问的内网 HTTP 地址，或标准 443 端口的 HTTPS 域名")
-    node = next((item for item in node_rows() if item["id"] == node_id), None)
-    if not node:
-        raise ValueError("未找到该节点")
-    _, health = node_request({"id": node_id, "api_url": api_url}, "GET", "/v1/health")
-    if health.get("node_id") != node_id:
-        raise ValueError("控制 API 返回的节点 ID 不匹配")
-    checked_at = now_utc().isoformat(timespec="seconds")
-    active_instances = max(0, int(health.get("active_instances", 0)))
-    with db_lock, db.transaction():
-        updated = db.execute(
-            "update nodes set api_url=%s,api_ok=true,api_checked_at=%s,last_seen=%s,active_instances=%s where id=%s",
-            (api_url, checked_at, checked_at, active_instances, node_id),
-        )
-    if not updated.rowcount:
-        raise ValueError("节点记录已不存在")
-
-
 def node_rows():
     with db_lock:
         rows = db.execute("select id,name,api_url,token_hash,public_ip,public_host,enabled,capacity,bandwidth_mbps,port_min,port_max,last_seen,active_instances,client_cidrs,api_ok,api_checked_at,state,cpu_usage,memory_usage,disk_usage from nodes").fetchall()
@@ -1494,8 +1473,13 @@ class Handler(BaseHTTPRequestHandler):
                         name, public_ip, capacity, bandwidth_mbps, port_min, port_max, client_cidrs, enrolled_api_url = row
                         if enrolled_api_url and api_url != enrolled_api_url:
                             raise ValueError("node API address does not match the enrollment command")
+                        existing_node = db.execute(
+                            "select api_url from nodes where id=%s for update", (node_id,),
+                        ).fetchone()
+                        if existing_node and existing_node[0] != api_url:
+                            raise ValueError("node control API address cannot be changed after enrollment")
                         now_text = now.isoformat(timespec="seconds")
-                        db.execute("insert into nodes(id,name,api_url,token_hash,public_ip,public_host,enabled,capacity,bandwidth_mbps,port_min,port_max,last_seen,active_instances,client_cidrs,created_at) values(%s,%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%s,0,%s::jsonb,%s) on conflict(id) do update set name=excluded.name,api_url=excluded.api_url,token_hash=excluded.token_hash,public_ip=excluded.public_ip,public_host=excluded.public_host,enabled=1,capacity=excluded.capacity,bandwidth_mbps=excluded.bandwidth_mbps,port_min=excluded.port_min,port_max=excluded.port_max,last_seen=excluded.last_seen,client_cidrs=excluded.client_cidrs,api_ok=false,api_checked_at=null", (node_id,name,api_url,hashlib.sha256(secret.encode()).hexdigest(),public_ip,public_ip,capacity,bandwidth_mbps,port_min,port_max,now_text,json.dumps(client_cidrs),now_text))
+                        db.execute("insert into nodes(id,name,api_url,token_hash,public_ip,public_host,enabled,capacity,bandwidth_mbps,port_min,port_max,last_seen,active_instances,client_cidrs,created_at) values(%s,%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%s,0,%s::jsonb,%s) on conflict(id) do update set name=excluded.name,token_hash=excluded.token_hash,public_ip=excluded.public_ip,public_host=excluded.public_host,enabled=1,capacity=excluded.capacity,bandwidth_mbps=excluded.bandwidth_mbps,port_min=excluded.port_min,port_max=excluded.port_max,last_seen=excluded.last_seen,client_cidrs=excluded.client_cidrs,api_ok=false,api_checked_at=null", (node_id,name,api_url,hashlib.sha256(secret.encode()).hexdigest(),public_ip,public_ip,capacity,bandwidth_mbps,port_min,port_max,now_text,json.dumps(client_cidrs),now_text))
                         NODE_SECRETS[node_id] = secret
                         save_node_secrets()
                 except Exception:
@@ -1626,13 +1610,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_admin_page("未找到该节点", 404)
                 return self.redirect_admin(f"节点 {node_id} 的客户连接地址已更新")
             if action == "set_node_api_url":
-                node_id = form.get("node_id", [""])[0].strip()
-                api_url = form.get("api_url", [""])[0].strip()
-                try:
-                    update_node_api_url(node_id, api_url)
-                except (ValueError, RuntimeError, OSError, urllib.error.URLError) as error:
-                    return self.send_admin_page(f"控制 API 验证失败：{error}", 409)
-                return self.redirect_admin(f"节点 {node_id} 控制 API 已验证并保存")
+                return self.send_admin_page("节点控制 API 仅允许查看，不能在面板中修改", 409)
             if action == "extend_instance":
                 license_id = form.get("license_id", [""])[0].strip()
                 try:
@@ -1716,6 +1694,9 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     if not node_id or not node_id.isascii() or not all(c.isalnum() or c in "-_" for c in node_id):
                         raise ValueError("节点 ID 只能使用字母、数字、短横线和下划线")
+                    existing_node = db.execute("select api_url from nodes where id=%s", (node_id,)).fetchone()
+                    if existing_node and existing_node[0] != api_url:
+                        raise ValueError("该节点已登记，控制 API 地址不能修改")
                     field = "name"
                     if not name:
                         raise ValueError("请填写节点名称")
@@ -1766,6 +1747,9 @@ class Handler(BaseHTTPRequestHandler):
                 public_ip = form.get("public_ip", [""])[0]
                 try:
                     public_ip = normalize_public_host(public_ip)
+                    existing_node = db.execute("select api_url from nodes where id=%s", (node_id,)).fetchone()
+                    if existing_node and existing_node[0] != api_url:
+                        raise ValueError("该节点已登记，控制 API 地址不能修改")
                     capacity = max(1, min(10000, int(form.get("capacity", ["100"])[0])))
                     bandwidth_mbps = int(form.get("bandwidth_mbps", ["100"])[0])
                     port_min = int(form.get("port_min", ["9000"])[0])
@@ -1782,7 +1766,7 @@ class Handler(BaseHTTPRequestHandler):
                     with db_lock:
                         checked_at = now_utc().isoformat(timespec="seconds")
                         active_instances = max(0, int(health.get("active_instances", 0)))
-                        db.execute("insert into nodes(id,name,api_url,token_hash,public_ip,public_host,enabled,capacity,bandwidth_mbps,port_min,port_max,last_seen,active_instances,client_cidrs,api_ok,api_checked_at,created_at) values(%s,%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%s,%s,'[]'::jsonb,true,%s,%s) on conflict(id) do update set name=excluded.name,api_url=excluded.api_url,token_hash=excluded.token_hash,public_ip=excluded.public_ip,public_host=excluded.public_host,enabled=1,capacity=excluded.capacity,bandwidth_mbps=excluded.bandwidth_mbps,port_min=excluded.port_min,port_max=excluded.port_max,last_seen=excluded.last_seen,active_instances=excluded.active_instances,api_ok=true,api_checked_at=excluded.api_checked_at", (node_id,name,api_url,hashlib.sha256(secret.encode()).hexdigest(),public_ip,public_ip,capacity,bandwidth_mbps,port_min,port_max,checked_at,active_instances,checked_at,checked_at))
+                        db.execute("insert into nodes(id,name,api_url,token_hash,public_ip,public_host,enabled,capacity,bandwidth_mbps,port_min,port_max,last_seen,active_instances,client_cidrs,api_ok,api_checked_at,created_at) values(%s,%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%s,%s,'[]'::jsonb,true,%s,%s) on conflict(id) do update set name=excluded.name,token_hash=excluded.token_hash,public_ip=excluded.public_ip,public_host=excluded.public_host,enabled=1,capacity=excluded.capacity,bandwidth_mbps=excluded.bandwidth_mbps,port_min=excluded.port_min,port_max=excluded.port_max,last_seen=excluded.last_seen,active_instances=excluded.active_instances,api_ok=true,api_checked_at=excluded.api_checked_at", (node_id,name,api_url,hashlib.sha256(secret.encode()).hexdigest(),public_ip,public_ip,capacity,bandwidth_mbps,port_min,port_max,checked_at,active_instances,checked_at,checked_at))
                     return self.redirect_admin(f"节点 {name} 登记成功")
                 except (ValueError, RuntimeError, OSError, urllib.error.URLError) as error:
                     if 'previous_secret' in locals() and previous_secret is not None:

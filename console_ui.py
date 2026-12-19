@@ -37,7 +37,7 @@ def document(title, body):
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>{title} · NexoRadar</title>
+  <title>{title} · 云汐雷达 Yunsea</title>
   <style>{STYLE}</style>
 </head>
 <body>
@@ -47,7 +47,7 @@ def document(title, body):
 </html>"""
 
 
-BRAND = """<div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>NexoRadar</span></div>"""
+BRAND = """<div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>云汐雷达 <span lang="en">Yunsea</span></span></div>"""
 
 
 def notice(message, error=False):
@@ -188,7 +188,7 @@ def customer_page(mode, message, results, error, node_options=(), renewal_instan
           <header class="auth-header">{BRAND}<span class="auth-product-label">集群控制台</span></header>
           <section class="auth-card" aria-labelledby="auth-title">
             <aside class="auth-context">
-              <p class="auth-context-label">NexoRadar / 管理</p>
+              <p class="auth-context-label">云汐雷达 Yunsea / 管理</p>
               <h2>集群控制台</h2>
               <p>集中管理雷达节点、服务实例与卡密。</p>
               <ul class="auth-capabilities">
@@ -236,7 +236,7 @@ def customer_page(mode, message, results, error, node_options=(), renewal_instan
     return document(title, f"""<div class="customer-app-shell">
       <header class="customer-topbar">
         <div class="customer-topbar-inner">
-          <a class="brand brand-link" href="/"><span class="brand-mark" aria-hidden="true"></span><span>NexoRadar</span></a>
+          <a class="brand brand-link" href="/"><span class="brand-mark" aria-hidden="true"></span><span>云汐雷达 Yunsea</span></a>
           <span class="customer-brand-note">共享雷达接入服务</span>
           <nav class="customer-switch" aria-label="服务类型">
             <a href="/"{current_open}>开通雷达</a>
@@ -412,10 +412,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
             <input type="hidden" name="action" value="set_node_host"><input type="hidden" name="node_id" value="{node_id}">
             <input class="mono" name="public_host" aria-label="{node_name} 客户连接地址" value="{host}" maxlength="253" required><button class="secondary">保存</button>
           </form></td>
-          <td data-label="控制 API"><form class="inline-control node-api-form" method="post" action="/admin">{csrf}
-            <input type="hidden" name="action" value="set_node_api_url"><input type="hidden" name="node_id" value="{node_id}">
-            <input class="mono" name="api_url" aria-label="{node_name} 控制 API 地址" value="{api_url}" maxlength="512" required><button class="secondary">验证并保存</button>
-          </form>{loopback_api_hint}</td>
+          <td data-label="控制 API"><span class="mono node-api-cell node-api-address">{api_url}</span>{loopback_api_hint}</td>
           <td data-label="带宽上限"><form class="inline-control node-bandwidth-form" method="post" action="/admin">{csrf}
             <input type="hidden" name="action" value="set_node_bandwidth"><input type="hidden" name="node_id" value="{node_id}">
             <input class="mono bandwidth-input" type="number" name="bandwidth_mbps" min="1" max="100000" value="{int(node.get('bandwidth_mbps', 100))}" aria-label="{node_name} 带宽上限 Mbps" required><span>Mbps</span><button class="secondary">保存</button>
@@ -744,7 +741,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
     return document("集群控制台", f"""
     <div class="console">
       <aside class="sidebar">
-        <a class="brand brand-link" href="/admin"><span class="brand-mark" aria-hidden="true"></span><span>NexoRadar</span></a>
+        <a class="brand brand-link" href="/admin"><span class="brand-mark" aria-hidden="true"></span><span>云汐雷达 Yunsea</span></a>
         <details class="mobile-navigation">
           <summary>菜单</summary>
           <div class="mobile-navigation-panel"><div class="sidebar-navigation">{nav}</div></div>
@@ -754,7 +751,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
       </aside>
       <div class="workspace">
         <header class="topbar">
-          <div class="topbar-context"><strong>ADMIN PANEL</strong><span>NexoRadar 集群</span></div>
+          <div class="topbar-context"><strong>ADMIN PANEL</strong><span>云汐雷达 Yunsea 集群</span></div>
           <div class="profile-menu">
             <button class="profile-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="profile-dropdown">
               <span class="profile-avatar" aria-hidden="true">管</span><span>管理员</span>
