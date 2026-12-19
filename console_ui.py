@@ -152,9 +152,6 @@ def redeem_node_picker(nodes):
         if overloaded:
             state_label, state_class = "超载", "busy"
             percent_label = "100%+"
-        latency_url = escape(str(node.get("latency_url") or ""), quote=True)
-        latency_label = "测量中" if latency_url else "不可测"
-        latency_title = "从当前设备到节点控制接口的往返时间" if latency_url else "该节点未配置可从当前设备访问的探测地址"
         recommendation = '<span class="node-badge recommended">推荐</span>' if node["id"] == recommended_id else ""
         percent_data = "" if percentage is None else f"{percentage:.1f}"
         options.append(f"""<label class="node-option" data-node-id="{node_id}" data-bandwidth-percent="{percent_data}" data-bandwidth-overloaded="{str(overloaded).lower()}" data-bandwidth-limit="{escape(capacity_label, quote=True)}" data-load-state="{state_class}" data-load-label="{state_label}">
@@ -162,7 +159,7 @@ def redeem_node_picker(nodes):
           <span class="node-option-content">
           <span class="node-card-header"><strong>{name}</strong><span class="node-badges">{recommendation}<span class="node-badge {state_class}">{state_label}</span></span></span>
             <span class="bandwidth-track" role="progressbar" aria-label="带宽占用" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{percent_width:.1f}"><span class="bandwidth-fill {state_class}" style="width:{percent_width:.1f}%"></span></span>
-            <span class="node-meter-values"><span>带宽占用 <strong>{percent_label}</strong> <small>/ {capacity_label}</small></span><span class="node-latency" data-node-latency data-latency-url="{latency_url}" title="{latency_title}"><small>本地延迟</small> <strong>{latency_label}</strong></span></span>
+            <span class="node-meter-values"><span>带宽占用 <strong>{percent_label}</strong> <small>/ {capacity_label}</small></span></span>
           </span>
         </label>""")
     availability = "" if nodes else '<p class="node-empty" data-node-empty>暂时没有在线且有容量的节点</p>'
@@ -181,7 +178,6 @@ def redeem_node_picker(nodes):
       </div>
       <div class="node-legend" aria-label="带宽负载说明"><span><i></i>空闲 &lt; 50%</span><span class="normal"><i></i>一般 50–80%</span><span class="busy"><i></i>繁忙 ≥ 80%</span></div>
       <small class="node-refresh-status" id="node-refresh-status">带宽信息每 15 秒刷新</small>
-      <small class="node-latency-note">延迟由当前设备测量到节点控制接口，仅测量浏览器可访问的节点</small>
     </section>"""
 
 
@@ -1166,19 +1162,6 @@ if (redeemNodeList) {
       bandwidthCap.textContent = ' / ' + bandwidthLimit;
       bandwidth.append(bandwidthValue, bandwidthCap);
       values.append(bandwidth);
-      const latency = document.createElement('span');
-      latency.className = 'node-latency';
-      latency.dataset.nodeLatency = '';
-      latency.dataset.latencyUrl = value.latency_url || '';
-      latency.title = value.latency_url
-        ? '从当前设备到节点控制接口的往返时间'
-        : '该节点未配置可从当前设备访问的探测地址';
-      const latencyLabel = document.createElement('small');
-      latencyLabel.textContent = '本地延迟';
-      const latencyValue = document.createElement('strong');
-      latencyValue.textContent = value.latency_url ? '测量中' : '不可测';
-      latency.append(latencyLabel, document.createTextNode(' '), latencyValue);
-      values.append(latency);
       content.append(values);
     } else {
       const hint = document.createElement('small');
@@ -1215,7 +1198,6 @@ if (redeemNodeList) {
       redeemNodeList.replaceChildren(fragment);
       const nodeCount = document.querySelector('#redeem-node-count');
       if (nodeCount) nodeCount.textContent = String(nodes.length);
-      refreshNodeLatencies();
       nodeRefreshStatus.textContent = nodes.length ? '实时资源每 15 秒刷新' : '当前没有可用节点';
     } catch {
       nodeRefreshStatus.textContent = '节点信息暂时无法刷新，稍后重试';
@@ -1225,64 +1207,6 @@ if (redeemNodeList) {
       clearTimeout(nodeRefreshTimer);
       nodeRefreshTimer = setTimeout(refreshRedeemNodes, 15000);
     }
-  }
-  const nodeLatencyCache = new Map();
-  let latencyGeneration = 0;
-  async function latencySample(url) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 2200);
-    const startedAt = performance.now();
-    try {
-      const response = await fetch(url, {
-        method: 'GET', mode: 'cors', credentials: 'omit', cache: 'no-store',
-        redirect: 'error', signal: controller.signal,
-      });
-      return response.ok ? performance.now() - startedAt : null;
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
-  async function measureNodeLatency(url) {
-    const samples = await Promise.all([latencySample(url), latencySample(url), latencySample(url)]);
-    const successful = samples.filter(value => value != null).sort((left, right) => left - right);
-    return successful.length ? successful[Math.floor(successful.length / 2)] : null;
-  }
-  async function refreshNodeLatencies() {
-    const targets = [...redeemNodeList.querySelectorAll('[data-node-latency]')];
-    const generation = ++latencyGeneration;
-    let cursor = 0;
-    async function updateNextTarget() {
-      while (cursor < targets.length) {
-        const target = targets[cursor++];
-        const url = target.dataset.latencyUrl;
-        const output = target.querySelector('strong');
-        if (!url) {
-          output.textContent = '不可测';
-          target.title = '该节点未配置可从当前设备访问的探测地址';
-          continue;
-        }
-        const cached = nodeLatencyCache.get(url);
-        if (cached && Date.now() - cached.sampledAt < 30000) {
-          output.textContent = cached.label;
-          target.classList.toggle('unreachable', cached.value == null);
-          continue;
-        }
-        output.textContent = '测量中';
-        target.classList.remove('unreachable');
-        const value = await measureNodeLatency(url);
-        if (generation !== latencyGeneration) return;
-        const label = value == null ? '不可达' : value < 1 ? '<1 ms' : `${Math.round(value)} ms`;
-        nodeLatencyCache.set(url, {value, label, sampledAt: Date.now()});
-        output.textContent = label;
-        target.classList.toggle('unreachable', value == null);
-        target.title = value == null
-          ? '节点探测暂不可达'
-          : '从当前设备到节点控制接口的往返时间';
-      }
-    }
-    await Promise.all(Array.from({length: Math.min(6, targets.length)}, updateNextTarget));
   }
   refreshButton.addEventListener('click', refreshRedeemNodes);
   refreshRedeemNodes();

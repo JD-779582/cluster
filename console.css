@@ -327,10 +327,6 @@ th small, td small { display: block; margin-top: 4px; }
 .node-meter-values { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
 .node-meter-values strong { color: var(--ink); font-size: 13px; font-weight: 500; }
 .node-meter-values small { color: var(--muted); font-size: 11px; }
-.node-latency { display: inline-flex; align-items: baseline; gap: 4px; flex: 0 0 auto; color: var(--muted); white-space: nowrap; }
-.node-latency strong { color: var(--ink); font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 500; }
-.node-latency.unreachable,
-.node-latency.unreachable strong { color: var(--bad); }
 .node-auto-help { color: var(--muted); font-size: 12px; font-weight: 400; }
 .node-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; color: var(--muted); font-size: 11px; }
 .node-legend span { display: inline-flex; align-items: center; gap: 6px; }
@@ -338,7 +334,6 @@ th small, td small { display: block; margin-top: 4px; }
 .node-legend .normal i { background: #b27927; }
 .node-legend .busy i { background: var(--bad); }
 .node-refresh-status { color: var(--muted); font-size: 12px; }
-.node-latency-note { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
 .node-empty { padding: 14px; color: var(--secondary); background: var(--surface); border: 1px dashed #c8c4ba; border-radius: 8px; font-size: 13px; }
 .results { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .result { padding: 20px; border: 1px solid var(--line); border-radius: var(--radius-card); }
@@ -1154,9 +1149,6 @@ th small, td small { display: block; margin-top: 4px; }
 .customer-form .node-meter-values { font-size: 11px; }
 .customer-form .node-meter-values strong { color: #243a57; font-size: 13px; font-weight: 600; }
 .customer-form .node-meter-values small { font-size: 10px; }
-.customer-form .node-latency { gap: 4px; font-size: 11px; }
-.customer-form .node-latency strong { font-size: 13px; }
-.customer-form .node-latency-note { margin-top: 6px; font-size: 11px; }
 .customer-form .node-legend { gap: 5px 10px; margin-top: 10px; font-size: 10px; }
 .customer-form .node-refresh-status { display: block; margin-top: 8px; font-size: 10px; }
 .customer-form .flow-heading { display: flex; align-items: center; gap: 8px; }

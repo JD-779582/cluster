@@ -382,22 +382,6 @@ def node_public_host(node):
     return (node.get("public_host") or node.get("public_ip") or "").strip()
 
 
-def public_node_latency_url(node):
-    """Expose only a public HTTPS probe target to the customer browser."""
-    api_url = str(node.get("api_url") or "").strip()
-    if not valid_node_api_url(api_url):
-        return None
-    parsed = urlsplit(api_url)
-    if parsed.scheme == "http":
-        if urlsplit(PUBLIC_URL).scheme != "http":
-            return None
-        return f"http://{parsed.netloc}/v1/latency"
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if host == "home.arpa" or host.endswith((".internal", ".local", ".localhost", ".test", ".example", ".invalid", ".lan", ".home.arpa")):
-        return None
-    return f"https://{parsed.netloc}/v1/latency"
-
-
 def normalize_license_code(code):
     return code.strip()
 
@@ -615,7 +599,6 @@ def redeem_node_options():
             "upload_bytes_per_second": upload_bytes,
             "download_bytes_per_second": download_bytes,
             "sampled_at": sampled_at,
-            "latency_url": public_node_latency_url(node),
         })
     return options
 

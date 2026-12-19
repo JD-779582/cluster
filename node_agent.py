@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small per-host agent. Control operations require a bearer token."""
+"""Small per-host agent. Only the controller should be able to reach this API."""
 import hmac
 import http.client
 import urllib.request
@@ -15,7 +15,7 @@ import time
 import shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlparse, urlsplit
+from urllib.parse import parse_qs, urlencode, urlparse
 
 TOKEN = os.environ["NODE_TOKEN"]
 NODE_ID = os.environ.get("NODE_ID", socket.gethostname())
@@ -36,34 +36,6 @@ if not 0 < RADAR_CPUS <= (os.cpu_count() or 1) or RADAR_MEMORY_MB < 64 or RADAR_
 CONTROLLER_URL = os.environ.get("CONTROLLER_URL", "").rstrip("/")
 API_VERSION = "/v1.44"
 DOCKER_SOCKET = os.environ.get("DOCKER_SOCKET", "/var/run/docker.sock")
-
-
-def web_origin(value):
-    try:
-        parsed = urlsplit(value)
-        port = parsed.port
-    except ValueError:
-        return ""
-    scheme = parsed.scheme.lower()
-    host = (parsed.hostname or "").lower()
-    if scheme not in ("http", "https") or not host or parsed.username or parsed.password:
-        return ""
-    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
-        return ""
-    default_port = 443 if scheme == "https" else 80
-    if port == default_port:
-        port = None
-    if ":" in host:
-        host = f"[{host}]"
-    return f"{scheme}://{host}" + (f":{port}" if port is not None else "")
-
-
-LATENCY_ALLOWED_ORIGINS = {
-    origin for origin in (
-        web_origin(CONTROLLER_URL),
-        *(web_origin(value.strip()) for value in os.environ.get("NODE_LATENCY_ALLOWED_ORIGINS", "").split(",")),
-    ) if origin
-}
 allocation_lock = threading.Lock()
 MIGRATION_STATE_DIR = Path(os.environ.get("NODE_MIGRATION_STATE_DIR", "/opt/nexoradar-cluster-node/migrations"))
 LEGACY_MAP = os.environ.get("NODE_LEGACY_MAP", "/opt/nexoradar-cluster-node/legacy-instances.json")
@@ -280,17 +252,6 @@ class Handler(BaseHTTPRequestHandler):
         scheme, separator, supplied = authorization.partition(" ")
         return bool(separator and scheme.lower() == "bearer" and supplied) and hmac.compare_digest(supplied, TOKEN)
 
-    def send_latency_response(self):
-        origin = web_origin(self.headers.get("Origin", ""))
-        if origin not in LATENCY_ALLOWED_ORIGINS:
-            return self.send_json(403, {"error": "origin not allowed"})
-        self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", origin)
-        self.send_header("Vary", "Origin")
-        self.send_header("Cache-Control", "no-store, max-age=0")
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
     def do_GET(self):
         try:
             self.handle_get()
@@ -299,11 +260,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(503, {"error": "node operation failed", "detail": str(error)})
 
     def handle_get(self):
-        path = urlparse(self.path).path
-        if path == "/v1/latency":
-            return self.send_latency_response()
         if not self.authorized():
             return self.send_json(401, {"error": "unauthorized"})
+        path = urlparse(self.path).path
         if path == "/v1/health":
             status, content = Docker().request("GET", "/containers/json?all=0")
             if status != 200:

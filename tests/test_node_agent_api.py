@@ -15,8 +15,6 @@ os.environ.update({
     "NODE_TOKEN": "test-node-token",
     "NODE_ID": "test-node",
     "NODE_PUBLIC_IP": "203.0.113.10",
-    "CONTROLLER_URL": "https://panel.example.test",
-    "NODE_LATENCY_ALLOWED_ORIGINS": "http://localhost:8080,http://127.0.0.1:8080",
 })
 spec = importlib.util.spec_from_file_location("cluster_node_agent_tested", CLUSTER_DIR / "node_agent.py")
 agent = importlib.util.module_from_spec(spec)
@@ -29,40 +27,16 @@ class HandlerHarness(agent.Handler):
 
 
 class NodeAgentApiTests(unittest.TestCase):
-    def make_request(self, path, token="", body=None, origin=None):
+    def make_request(self, path, token="", body=None):
         handler = HandlerHarness.__new__(HandlerHarness)
         handler.path = path
         handler.headers = {"Authorization": token}
-        if origin is not None:
-            handler.headers["Origin"] = origin
         raw = json.dumps(body or {}).encode()
         handler.rfile = io.BytesIO(raw)
         handler.headers["Content-Length"] = str(len(raw))
         handler.response = None
         handler.send_json = lambda status, body: setattr(handler, "response", (status, body))
-        response_headers = {}
-        handler.response_headers = response_headers
-        handler.send_response = lambda status: setattr(handler, "response_status", status)
-        handler.send_header = lambda key, value: response_headers.__setitem__(key, value)
-        handler.end_headers = lambda: None
         return handler
-
-    def test_latency_probe_is_read_only_and_allows_only_the_configured_panel_origin(self):
-        allowed = self.make_request("/v1/latency", origin="https://panel.example.test")
-        agent.Handler.do_GET(allowed)
-        self.assertEqual(allowed.response_status, 204)
-        self.assertEqual(allowed.response_headers["Access-Control-Allow-Origin"], "https://panel.example.test")
-        self.assertEqual(allowed.response_headers["Cache-Control"], "no-store, max-age=0")
-        self.assertEqual(allowed.response_headers["Content-Length"], "0")
-
-        local = self.make_request("/v1/latency", origin="http://localhost:8080")
-        agent.Handler.do_GET(local)
-        self.assertEqual(local.response_status, 204)
-        self.assertEqual(local.response_headers["Access-Control-Allow-Origin"], "http://localhost:8080")
-
-        denied = self.make_request("/v1/latency", origin="https://attacker.example.test")
-        agent.Handler.do_GET(denied)
-        self.assertEqual(denied.response, (403, {"error": "origin not allowed"}))
 
     def test_unauthenticated_health_request_is_rejected(self):
         handler = self.make_request("/v1/health")

@@ -220,7 +220,7 @@ class ControllerApiTests(unittest.TestCase):
     def setUpClass(cls):
         cls.original_environment = {
             name:os.environ.get(name)
-            for name in ("ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_PASSWORD_FILE", "NODE_SECRETS_FILE", "DATABASE_URL", "LICENSE_HASH_KEY", "PUBLIC_URL")
+            for name in ("ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_PASSWORD_FILE", "NODE_SECRETS_FILE", "DATABASE_URL", "LICENSE_HASH_KEY")
         }
         cls.tempdir = tempfile.TemporaryDirectory()
         os.environ["ADMIN_PASSWORD"] = "test-only"
@@ -229,7 +229,6 @@ class ControllerApiTests(unittest.TestCase):
         os.environ.pop("ADMIN_PASSWORD_HASH", None)
         os.environ["NODE_SECRETS_FILE"] = str(Path(cls.tempdir.name) / "node-secrets.json")
         os.environ["DATABASE_URL"] = "postgresql://test"
-        os.environ["PUBLIC_URL"] = "https://panel.example.test"
         fake_psycopg = types.ModuleType("psycopg")
         fake_psycopg.connect = lambda *args, **kwargs: FakeDatabase()
         sys.modules["psycopg"] = fake_psycopg
@@ -673,26 +672,6 @@ class ControllerApiTests(unittest.TestCase):
         with unittest.mock.patch.object(app, "node_rows", return_value=nodes):
             sampling_option = app.redeem_node_options()[0]
         self.assertIsNone(sampling_option["bandwidth_percent"])
-
-    def test_public_latency_probe_url_requires_public_https_node_api(self):
-        app = self.controller
-        self.assertEqual(
-            app.public_node_latency_url({"api_url": "https://hk2-api.852079.xyz"}),
-            "https://hk2-api.852079.xyz/v1/latency",
-        )
-        for api_url in (
-            "http://198.51.100.10:8081",
-            "https://node.internal",
-            "https://node.example.test",
-            "https://198.51.100.10",
-        ):
-            with self.subTest(api_url=api_url):
-                self.assertIsNone(app.public_node_latency_url({"api_url": api_url}))
-        with unittest.mock.patch.object(app, "PUBLIC_URL", "http://localhost:8080"):
-            self.assertEqual(
-                app.public_node_latency_url({"api_url": "http://10.0.0.20:8081"}),
-                "http://10.0.0.20:8081/v1/latency",
-            )
 
     def test_idle_node_reports_zero_bandwidth_instead_of_sampling(self):
         app = self.controller
