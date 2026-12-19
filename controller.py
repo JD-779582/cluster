@@ -73,8 +73,8 @@ ADMIN_ROUTE_VIEWS = {
 def validate_admin_login_path(path):
     if path == "/admin":
         return path
-    if not isinstance(path, str) or not re.fullmatch(r"/[A-Za-z0-9_-]{8,64}", path):
-        raise ValueError("登录路径须以 / 开头，后接 8–64 位英文字母、数字、连字符或下划线")
+    if not isinstance(path, str) or not re.fullmatch(r"/[A-Za-z0-9_-]{5,64}", path):
+        raise ValueError("登录路径须以 / 开头，后接 5–64 位英文字母、数字、连字符或下划线")
     if path in ADMIN_ROUTE_VIEWS or path.startswith("/admin/"):
         raise ValueError("登录路径与后台管理路由冲突")
     return path

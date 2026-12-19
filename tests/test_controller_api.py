@@ -1085,9 +1085,10 @@ class ControllerApiTests(unittest.TestCase):
 
     def test_admin_login_path_requires_a_safe_single_segment(self):
         app = self.controller
+        self.assertEqual(app.validate_admin_login_path("/abcde"), "/abcde")
         self.assertEqual(app.validate_admin_login_path("/manage-entry-2026"), "/manage-entry-2026")
         self.assertEqual(app.validate_admin_login_path("/admin"), "/admin")
-        for invalid_path in ("/short", "/two/segments-entry", "/admin/security", "/invalid.path-2026", "/path?query-2026"):
+        for invalid_path in ("/four", "/two/segments-entry", "/admin/security", "/invalid.path-2026", "/path?query-2026"):
             with self.subTest(path=invalid_path), self.assertRaises(ValueError):
                 app.validate_admin_login_path(invalid_path)
 
@@ -1289,12 +1290,12 @@ class ControllerApiTests(unittest.TestCase):
         self.assertIn('name="new_password"', page)
         self.assertIn('name="confirm_password"', page)
         self.assertIn('name="admin_login_path"', page)
-        self.assertIn('value="/admin" pattern="/[A-Za-z0-9_-]{8,64}"', page)
+        self.assertIn('value="/admin" pattern="/[A-Za-z0-9_-]{5,64}" minlength="6"', page)
         self.assertIn('name="action" value="set_admin_login_path"', page)
 
         app.ADMIN_LOGIN_PATH = "/manage-entry-2026"
         updated_page = app.page("admin", csrf_token=app.sessions["page-session"], view="security")
-        self.assertIn('value="/manage-entry-2026" pattern="/[A-Za-z0-9_-]{8,64}"', updated_page)
+        self.assertIn('value="/manage-entry-2026" pattern="/[A-Za-z0-9_-]{5,64}" minlength="6"', updated_page)
 
         overview = app.page("admin", csrf_token=app.sessions["page-session"], view="overview")
         self.assertNotIn('name="current_password"', overview)
