@@ -890,29 +890,29 @@ th small, td small { display: block; margin-top: 4px; }
 .console .node-management-table th,
 .console .node-management-table td { padding: 7px 6px; overflow-wrap: anywhere; white-space: normal; }
 .console .node-management-table th:nth-child(1),
-.console .node-management-table td:nth-child(1) { width: 7%; }
+.console .node-management-table td:nth-child(1) { width: 6%; }
 .console .node-management-table th:nth-child(2),
-.console .node-management-table td:nth-child(2) { width: 5%; }
+.console .node-management-table td:nth-child(2) { width: 4%; }
 .console .node-management-table th:nth-child(3),
-.console .node-management-table td:nth-child(3) { width: 6%; }
+.console .node-management-table td:nth-child(3) { width: 5%; }
 .console .node-management-table th:nth-child(4),
 .console .node-management-table td:nth-child(4),
 .console .node-management-table th:nth-child(5),
 .console .node-management-table td:nth-child(5),
 .console .node-management-table th:nth-child(6),
-.console .node-management-table td:nth-child(6) { width: 4%; }
+.console .node-management-table td:nth-child(6) { width: 3.5%; }
 .console .node-management-table th:nth-child(7),
-.console .node-management-table td:nth-child(7) { width: 17%; }
+.console .node-management-table td:nth-child(7) { width: 16%; }
 .console .node-management-table th:nth-child(8),
-.console .node-management-table td:nth-child(8) { width: 14%; }
+.console .node-management-table td:nth-child(8) { width: 13%; }
 .console .node-management-table th:nth-child(9),
 .console .node-management-table td:nth-child(9) { width: 8%; }
 .console .node-management-table th:nth-child(10),
-.console .node-management-table td:nth-child(10) { width: 9%; }
+.console .node-management-table td:nth-child(10) { width: 12%; }
 .console .node-management-table th:nth-child(11),
-.console .node-management-table td:nth-child(11) { width: 10%; }
+.console .node-management-table td:nth-child(11) { width: 12%; }
 .console .node-management-table th:nth-child(12),
-.console .node-management-table td:nth-child(12) { width: 12%; }
+.console .node-management-table td:nth-child(12) { width: 13.5%; }
 .console .node-management-table td:nth-child(4),
 .console .node-management-table td:nth-child(5),
 .console .node-management-table td:nth-child(6) { white-space: nowrap; }
