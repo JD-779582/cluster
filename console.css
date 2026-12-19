@@ -1781,6 +1781,7 @@ th small, td small { display: block; margin-top: 4px; }
     border-radius: 6px;
     white-space: normal;
   }
+  .console .node-management-table td[data-label="实例 / 容量"] { white-space: nowrap; }
   .console .mobile-navigation-panel .nav-group nav a[aria-current="page"] { box-shadow: inset 2px 0 #3b82f6; }
   .console .topbar {
     position: fixed;
@@ -2185,6 +2186,18 @@ th small, td small { display: block; margin-top: 4px; }
   .console .admin-kpi > span { font-size: 13px; }
   .console .admin-kpi > strong { font-size: 24px; }
   .console .node-management-table tr { grid-template-columns: minmax(0, 1fr); }
+  .console .node-management-table td[data-label="控制 API"] { grid-template-columns: minmax(0, 1fr); }
+  .console .node-management-table td[data-label="控制 API"]::before { grid-column: 1 / -1; }
+  .console .node-management-table td[data-label="控制 API"] .node-api-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .console .node-management-table td[data-label="控制 API"] .node-api-form input[name="api_url"] { grid-column: 1 / -1; width: 100%; }
+  .console .node-management-table td[data-label="控制 API"] .node-api-form button { grid-column: 2; justify-self: end; }
+  .console .node-management-table .inline-control input,
+  .console .node-management-table .inline-control select { font-size: 14px; }
+  .console .node-management-table .inline-control button { font-size: 13.5px; }
   .console .node-record-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .console .node-record-metrics dt { font-size: 13px; }
   .console .node-record-controls { grid-template-columns: minmax(0, 1fr); }
