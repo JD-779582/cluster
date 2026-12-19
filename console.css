@@ -1604,6 +1604,120 @@ th small, td small { display: block; margin-top: 4px; }
   .customer-form .renewal-step-card .flow-heading .button { padding-inline: 9px; font-size: 11px; }
 }
 
+/* Customer flow readability pass. Keep the reference layout spacious enough
+   for addresses, card codes, and expiry values to remain scannable. */
+.customer-app-shell {
+  --customer-body-size: 15px;
+  --customer-label-size: 13.5px;
+  --customer-value-size: 14.5px;
+  --customer-mono-size: 14px;
+}
+.customer-app-shell .customer-main { width: min(100% - 32px, 1160px); }
+.customer-page-heading h1 { font-size: 26px; }
+.customer-page-heading p:last-child { font-size: 15px; line-height: 1.55; }
+.customer-overline { font-size: 13.5px; }
+.customer-node-count span { font-size: 13px; }
+.customer-steps li { min-height: 52px; padding: 10px 14px; }
+.customer-steps li > span { width: 26px; height: 26px; flex-basis: 26px; font-size: 13px; }
+.customer-steps li > strong { font-size: 14px; }
+.customer-form .redeem-layout {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 18px;
+}
+.customer-form .node-picker-title,
+.customer-form .redeem-code-panel h2,
+.customer-form .renewal-step-card h2 { font-size: 16px; }
+.customer-form .node-count-inline { display: inline-flex; align-items: baseline; gap: 6px; margin-inline-start: auto; color: #475569; white-space: nowrap; }
+.customer-form .node-count-inline strong { color: #172033; font-size: 18px; font-weight: 500; }
+.customer-form .node-count-inline span { font-size: 13px; }
+.customer-form .node-option-content,
+.customer-form .node-auto-help,
+.customer-form .node-meter-values,
+.customer-form .node-legend,
+.customer-form .node-refresh-status { font-size: 13px; }
+.customer-form .node-card-header > strong { font-size: 14.5px; }
+.customer-form .node-badge { min-height: 24px; padding: 3px 10px; font-size: 12.5px; }
+.customer-form .node-meter-values strong { font-size: 14px; }
+.customer-form .node-meter-values small { font-size: 13px; }
+.customer-form .node-legend { gap: 8px 14px; font-size: 12.5px; }
+.customer-form .node-refresh-status { font-size: 13px; }
+.customer-form .flow-step { font-size: 13px; }
+.customer-form .redeem-code-panel,
+.customer-form .renewal-step-card { padding: 20px; }
+.customer-form .redeem-code-panel label,
+.customer-form .renewal-step-card label { font-size: 13.5px; }
+.customer-form textarea,
+.customer-form .renewal-step-card input { font-size: 15px; min-height: 46px; }
+.customer-form textarea { min-height: 170px; }
+.customer-form .redeem-code-panel button,
+.customer-form .renewal-step-card button { min-height: 46px; font-size: 15px; }
+.customer-form.renewal-form { max-width: none; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.customer-form.renewal-form:not(:has(.renewal-instance-card)) { grid-template-columns: minmax(0, 1fr); }
+.customer-form .renewal-instance-card {
+  grid-template-columns: minmax(0, 1fr);
+  background: #f8fafc;
+}
+.customer-form .renewal-instance-card > div,
+.customer-form .renewal-instance-card > div:nth-last-child(-n+2) {
+  padding: 13px 14px;
+  border-right: 0;
+  border-bottom: 1px solid #e2e8f0;
+}
+.customer-form .renewal-instance-card > div:last-child { border-bottom: 0; }
+.customer-form .renewal-instance-card span { font-size: 13px; }
+.customer-form .renewal-instance-card strong,
+.customer-form .renewal-instance-card strong.mono { font-size: 14px; line-height: 1.5; }
+.customer-form .renewal-instance-card > div:first-child strong,
+.customer-form .renewal-instance-card > div:first-child code { white-space: nowrap; overflow-x: auto; overflow-y: hidden; }
+.customer-form .renewal-instance-card > div:nth-child(2) strong { white-space: nowrap; overflow-x: auto; overflow-y: hidden; }
+.customer-form .renewal-instance-card > div:nth-child(3) strong { color: #16734a; }
+.customer-main .connection strong { font-size: 18px; }
+.customer-main .connection-details dt { font-size: 13px; }
+.customer-main .connection-details dd { font-size: 14.5px; }
+.customer-output-guide > p,
+.customer-output-guide dt { font-size: 13px; }
+.customer-output-guide dd { font-size: 14px; }
+.customer-form .input-meta,
+.customer-form .renewal-preview { font-size: 13px; color: #475569; }
+.customer-form .renewal-preview { display: grid; gap: 6px; padding: 12px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; }
+.customer-form .renewal-preview strong { color: #172033; font-size: 14px; }
+.customer-form .renewal-preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.customer-form .renewal-preview-heading span { color: #64748b; font-size: 12.5px; }
+.customer-form .renewal-preview dl { display: grid; gap: 7px; margin: 0; }
+.customer-form .renewal-preview dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.customer-form .renewal-preview dt { color: #64748b; font-size: 13px; }
+.customer-form .renewal-preview dd { margin: 0; color: #172033; font-size: 14px; text-align: right; }
+.customer-form .renewal-preview-help { margin: 0; color: #64748b; font-size: 13px; }
+.customer-form .node-picker .flow-heading { flex-wrap: wrap; }
+.customer-form .node-count-inline { flex: 0 0 auto; }
+
+@media (max-width: 900px) {
+  .customer-form.renewal-form,
+  .customer-form .redeem-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 760px) {
+  .customer-main { width: calc(100% - 24px); padding: 18px 14px; }
+  .customer-page-heading h1 { font-size: 23px; }
+  .customer-page-heading p:last-child { font-size: 14px; }
+  .customer-steps li { min-height: 48px; padding: 8px 9px; }
+  .customer-steps li > strong { font-size: 13px; }
+  .customer-form .redeem-code-panel,
+  .customer-form .renewal-step-card { padding: 16px; }
+  .customer-form .node-option-content,
+  .customer-form .node-auto-help,
+  .customer-form .node-meter-values { font-size: 13px; }
+}
+
+@media (max-width: 420px) {
+  .customer-main { width: calc(100% - 16px); padding-inline: 12px; }
+  .customer-page-heading h1 { font-size: 22px; }
+  .customer-steps li { min-height: 46px; padding-inline: 7px; }
+  .customer-steps li > span { width: 24px; height: 24px; flex-basis: 24px; }
+  .customer-steps li > strong { font-size: 13px; }
+  .customer-form .renewal-instance-card > div:nth-child(2) strong { font-size: 13px; }
+}
+
 @media (max-width: 760px) {
   .console { align-content: start; }
   .console .sidebar {

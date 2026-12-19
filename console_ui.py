@@ -167,6 +167,7 @@ def redeem_node_picker(nodes):
       <header class="flow-heading">
         <span class="flow-step">步骤 1</span>
         <div><h2 class="node-picker-title" id="redeem-node-heading">选择雷达节点</h2><p class="helper">可以自动选择，也可以手动选择节点</p></div>
+        <span class="node-count-inline"><strong id="redeem-node-count">{len(nodes)}</strong><span>个可选节点</span></span>
         <button type="button" class="secondary node-refresh" id="refresh-redeem-nodes">刷新资源</button>
       </header>
       <div class="node-options" id="redeem-node-list" aria-live="polite">
@@ -226,6 +227,7 @@ def customer_page(mode, message, results, error, node_options=(), renewal_instan
               </header>
               <label for="redeem-codes">卡密</label>
               <textarea id="redeem-codes" name="codes" rows="5" autocomplete="off" spellcheck="false" placeholder="每行输入一张卡密" required aria-describedby="code-help"></textarea>
+              <small class="input-meta" id="redeem-code-meta">已输入 0 行 · 有效 0 张</small>
               <button>验证并开通</button>
             </section>
           </div>"""
@@ -250,7 +252,6 @@ def customer_page(mode, message, results, error, node_options=(), renewal_instan
               <h1>{title}</h1>
               <p>{"依次选择节点，再提交卡密获取连接地址" if not renewing else "先确认要续期的实例，再输入续期卡密"}</p>
             </div>
-            {f'<div class="customer-node-count"><strong>{available_node_count}</strong><span>个可选节点</span></div>' if not renewing else ''}
           </div>
           <ol class="customer-steps" aria-label="操作步骤">
             {('<li><span>01</span><strong>选择节点</strong></li><li><span>02</span><strong>输入卡密</strong></li><li><span>03</span><strong>获取连接地址</strong></li>' if not renewing else '<li><span>01</span><strong>确认续期实例</strong></li><li><span>02</span><strong>输入续期卡密</strong></li><li><span>03</span><strong>确认续期</strong></li>')}
@@ -282,21 +283,31 @@ def renewal_fields(instance=None, activation_code=""):
         </section>"""
 
     state_label = {"active": "运行中", "paused": "已暂停", "expired": "已到期"}.get(instance.get("status"), "状态待确认")
-    expiry = display_time(instance.get("expires_at")) if instance.get("expires_at") else "—"
+    raw_expiry = str(instance.get("expires_at") or "")
+    expiry = display_time(raw_expiry) if raw_expiry else "—"
     return f"""<input type="hidden" name="activation_code" value="{escape(activation_code, quote=True)}">
       <section class="renewal-step-card" aria-labelledby="renew-instance-heading">
         <header class="flow-heading"><span class="flow-step">步骤 1</span><div><h2 id="renew-instance-heading">确认续期实例</h2><p class="helper">已通过原开通卡密找到对应服务</p></div><a class="secondary button" href="/renew">重新选择</a></header>
         <article class="renewal-instance-card">
-          <div><span>雷达实例</span><strong class="mono">{escape(instance.get('node_name') or '雷达节点')} · {escape(instance.get('id') or '')[:12]}</strong></div>
-          <div><span>连接地址</span><strong class="mono">{escape(instance.get('address') or '—')}</strong></div>
-          <div><span>当前状态</span><strong>{state_label}</strong></div>
-          <div><span>当前到期时间</span><strong class="mono">{escape(expiry)}</strong></div>
+          <div><span>雷达实例</span><strong>{escape(instance.get('node_name') or '雷达节点')}</strong><code class="mono">{escape(instance.get('id') or '')[:12]}</code></div>
+          <div><span>连接地址</span><strong class="mono renewal-address">{escape(instance.get('address') or '—')}</strong></div>
+          <div><span>当前状态</span><strong class="state good">{state_label}</strong></div>
+          <div><span>当前到期时间</span><strong class="mono renewal-expiry">{escape(expiry)}</strong></div>
         </article>
       </section>
       <section class="renewal-step-card" aria-labelledby="renew-code-heading">
         <header class="flow-heading"><span class="flow-step">步骤 2</span><div><h2 id="renew-code-heading">输入续期卡密</h2><p class="helper">卡密内含续期天数，验证通过后立即延长有效期</p></div></header>
         <label>续期卡密<input name="renewal_code" autocomplete="off" spellcheck="false" placeholder="REN30XX-XXXX-XXXX-XXXX" required></label>
-        <button class="btn-primary" type="submit" name="action" value="confirm_renewal">确认续期</button>
+        <section class="renewal-preview" id="renewal-preview" data-original-expiry="{escape(raw_expiry, quote=True)}" data-instance-status="{escape(str(instance.get('status') or ''), quote=True)}" aria-live="polite">
+          <div class="renewal-preview-heading"><strong>续期预览</strong><span id="renewal-preview-state">等待输入续期卡密</span></div>
+          <dl>
+            <div><dt>卡密识别</dt><dd id="renewal-preview-days">—</dd></div>
+            <div><dt>原到期</dt><dd class="mono">{escape(expiry)}</dd></div>
+            <div><dt>新到期</dt><dd id="renewal-preview-expiry" class="mono">输入卡密后计算</dd></div>
+          </dl>
+          <p class="renewal-preview-help" id="renewal-preview-help">最终有效期以服务器验证结果为准。</p>
+        </section>
+        <button class="btn-primary" type="submit" name="action" value="confirm_renewal">验证卡密并续期</button>
       </section>"""
 
 
@@ -856,6 +867,69 @@ if (cardFormatPreview) {
   updateCardFormat();
 }
 
+const renewalPreview = document.querySelector('#renewal-preview');
+if (renewalPreview) {
+  const renewalInput = document.querySelector('input[name=renewal_code]');
+  const daysOutput = document.querySelector('#renewal-preview-days');
+  const expiryOutput = document.querySelector('#renewal-preview-expiry');
+  const stateOutput = document.querySelector('#renewal-preview-state');
+  const helpOutput = document.querySelector('#renewal-preview-help');
+  const pad = value => String(value).padStart(2, '0');
+  const formatShanghai = value => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).formatToParts(value).map(item => [item.type, item.value]));
+    return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+  };
+  const cardDays = value => {
+    const firstGroup = value.trim().toUpperCase().split('-')[0] || '';
+    if (!firstGroup.startsWith('REN') || firstGroup.length !== 7) return null;
+    const digits = firstGroup.slice(3).match(/^\\d+/)?.[0];
+    const days = Number(digits);
+    return Number.isInteger(days) && days >= 1 && days <= 3650 ? days : null;
+  };
+  const updateRenewalPreview = () => {
+    const days = cardDays(renewalInput.value);
+    if (!days) {
+      daysOutput.textContent = '—';
+      expiryOutput.textContent = '输入卡密后计算';
+      stateOutput.textContent = renewalInput.value.trim() ? '格式待确认' : '等待输入续期卡密';
+      helpOutput.textContent = '续期卡密格式为 REN 开头，最终有效期以服务器验证结果为准。';
+      return;
+    }
+    const original = new Date(renewalPreview.dataset.originalExpiry);
+    const now = new Date();
+    const base = Number.isNaN(original.getTime()) || original <= now ? now : original;
+    daysOutput.textContent = `已识别 1 张 · +${days} 天`;
+    expiryOutput.textContent = formatShanghai(new Date(base.getTime() + days * 86400000));
+    stateOutput.textContent = '可提交验证';
+    helpOutput.textContent = '预览按当前有效期计算，过期实例按当前时间计算。';
+  };
+  renewalInput.addEventListener('input', updateRenewalPreview);
+  updateRenewalPreview();
+}
+
+const redeemCodes = document.querySelector('#redeem-codes');
+const redeemCodeMeta = document.querySelector('#redeem-code-meta');
+if (redeemCodes && redeemCodeMeta) {
+  const isActivationCode = value => {
+    const groups = value.trim().toUpperCase().split('-');
+    if (groups.length !== 4 || groups[0].length !== 7
+      || !/^CRE\\d{1,4}[A-Z0-9]*$/.test(groups[0])
+      || !groups.slice(1).every(group => /^[A-Z0-9]{4}$/.test(group))) return false;
+    const days = Number(groups[0].slice(3).match(/^\\d+/)?.[0]);
+    return Number.isInteger(days) && days >= 1 && days <= 3650;
+  };
+  const updateRedeemCodeMeta = () => {
+    const lines = redeemCodes.value.split(String.fromCharCode(10)).map(line => line.trim()).filter(Boolean);
+    const valid = lines.filter(isActivationCode).length;
+    redeemCodeMeta.textContent = `已输入 ${lines.length} 行 · 有效 ${valid} 张`;
+  };
+  redeemCodes.addEventListener('input', updateRedeemCodeMeta);
+  updateRedeemCodeMeta();
+}
+
 const search = document.querySelector('#license-search');
 if (search) {
   const status = document.querySelector('#license-status');
@@ -1122,6 +1196,8 @@ if (redeemNodeList) {
         fragment.append(empty);
       }
       redeemNodeList.replaceChildren(fragment);
+      const nodeCount = document.querySelector('#redeem-node-count');
+      if (nodeCount) nodeCount.textContent = String(nodes.length);
       nodeRefreshStatus.textContent = nodes.length ? '实时资源每 15 秒刷新' : '当前没有可用节点';
     } catch {
       nodeRefreshStatus.textContent = '节点信息暂时无法刷新，稍后重试';

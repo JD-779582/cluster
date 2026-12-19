@@ -206,6 +206,8 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn('class="customer-main"', page)
         self.assertIn('class="customer-steps"', page)
         self.assertIn('class="customer-output-guide"', page)
+        self.assertIn('class="node-count-inline"', page)
+        self.assertIn('id="redeem-code-meta"', page)
         self.assertIn("服务器地址:端口", page)
         self.assertNotIn('class="customer-sidebar"', page)
         self.assertIn("依次选择节点", page)
@@ -233,6 +235,12 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn('name="renewal_code"', selected_instance_page)
         self.assertIn('name="activation_code" value="CRE30AA-AAAA-BBBB-CCCC"', selected_instance_page)
         self.assertIn('name="action" value="confirm_renewal"', selected_instance_page)
+        self.assertIn('id="renewal-preview"', selected_instance_page)
+        self.assertIn('data-original-expiry="2027-01-01T00:00:00+00:00"', selected_instance_page)
+        self.assertIn("已识别 1 张", selected_instance_page)
+        self.assertIn("验证卡密并续期", selected_instance_page)
+        self.assertIn("原到期", selected_instance_page)
+        self.assertIn("新到期", selected_instance_page)
 
     def test_activation_license_list_shows_full_codes_controls_and_no_action_dash(self):
         page = admin_page(
