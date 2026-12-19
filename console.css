@@ -1781,7 +1781,13 @@ th small, td small { display: block; margin-top: 4px; }
     border-radius: 6px;
     white-space: normal;
   }
-  .console .node-management-table td[data-label="实例 / 容量"] { white-space: nowrap; }
+  .console .node-management-table td[data-label="实例 / 容量"] {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .console .node-management-table td[data-label="实例 / 容量"]::before { flex: 0 0 84px; }
   .console .mobile-navigation-panel .nav-group nav a[aria-current="page"] { box-shadow: inset 2px 0 #3b82f6; }
   .console .topbar {
     position: fixed;
