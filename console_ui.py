@@ -418,7 +418,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
             <input type="hidden" name="action" value="set_node_host"><input type="hidden" name="node_id" value="{node_id}">
             <input class="mono" name="public_host" aria-label="{node_name} 客户连接地址" title="{host}" value="{host}" maxlength="253" required><button class="secondary">保存</button>
           </form></td>
-          <td data-label="控制 API"><span class="mono node-api-cell node-api-address">{api_url}</span>{loopback_api_hint}</td>
+          <td data-label="控制 API"><span class="mono node-api-cell node-api-address" title="{api_url}">{api_url}</span>{loopback_api_hint}</td>
           <td data-label="优先级"><form class="inline-control node-priority-form" method="post" action="/admin">{csrf}
             <input type="hidden" name="action" value="set_node_priority"><input type="hidden" name="node_id" value="{node_id}">
             <input class="mono priority-input" type="number" name="priority" min="1" max="9999" value="{priority}" aria-label="{node_name} 节点优先级" required><button class="secondary">保存</button>
