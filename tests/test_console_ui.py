@@ -31,6 +31,7 @@ class CustomerPageTests(unittest.TestCase):
                 "memory_usage": 21.0,
                 "upload_bytes_per_second": 100000,
                 "download_bytes_per_second": 200000,
+                "latency_url": "https://node-api.example.test/v1/latency",
             }],
         )
 
@@ -45,6 +46,10 @@ class CustomerPageTests(unittest.TestCase):
         self.assertNotIn("node.example.test", page)
         self.assertIn("100 Mbps", page)
         self.assertIn("35.0%", page)
+        self.assertIn('class="node-latency"', page)
+        self.assertIn('data-latency-url="https://node-api.example.test/v1/latency"', page)
+        self.assertIn("本地延迟", page)
+        self.assertIn("latencySample(url)", page)
         self.assertNotIn("21%", page)
         self.assertNotIn("4 / 20", page)
         self.assertNotIn("1.0 KiB/s", page)
