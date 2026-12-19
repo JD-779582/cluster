@@ -94,7 +94,9 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
             with unittest.mock.patch.object(app, "node_request", side_effect=TimeoutError("response lost")) as call:
                 process()
             call.assert_called_once()
-            self.assertEqual(call.call_args.args[1:], ("POST", "/v1/instances", target_body))
+            self.assertEqual(call.call_args.args[1], "POST")
+            self.assertEqual(call.call_args.args[2], "/v1/instances")
+            self.assertEqual(call.call_args.args[3], {**target_body, "preferred_port": 9000})
             self.assertEqual(instance(), (source, old_container_id, "old.example.test:9000", expires_at))
             self.assertEqual(task(), ("prepare", "pending", 1))
 
@@ -103,9 +105,13 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
             with unittest.mock.patch.object(app, "node_request", return_value=(200, {"container_id": new_container_id, "port": 23000})) as call:
                 process()
             call.assert_called_once()
-            self.assertEqual(call.call_args.args[1:], ("POST", "/v1/instances", target_body))
+            self.assertEqual(call.call_args.args[1], "POST")
+            self.assertEqual(call.call_args.args[2], "/v1/instances")
+            self.assertEqual(call.call_args.args[3], {**target_body, "preferred_port": 9000})
             self.assertEqual(instance(), (target, new_container_id, f"{target}.example.test:23000", expires_at))
             self.assertEqual(task(), ("cleanup", "cleanup", 0))
+            self.assertEqual(app.db.execute("select source_port,target_port,result_message from jobs where id=%s", (job_id,)).fetchone(),
+                             (9000, 23000, "原端口 9000 在目标节点不可用，已改用端口 23000"))
 
             with unittest.mock.patch.object(app, "node_request", side_effect=TimeoutError("source offline")) as call:
                 process()

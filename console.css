@@ -918,6 +918,10 @@ th small, td small { display: block; margin-top: 4px; }
 .console .inline-control input,
 .console .inline-control select { min-height: 28px; padding: 3px 6px; font-size: 11px; }
 .console .node-management-table .inline-control input[name="public_host"] { width: 1px; min-width: 0; flex: 1 1 auto; }
+.console .node-management-table .node-api-form input[name="api_url"] { width: 1px; min-width: 0; flex: 1 1 auto; }
+.console .node-management-table .node-api-form button { flex: 0 0 auto; }
+.console .node-api-warning { color: var(--bad); font-size: 10px; }
+.console .migration-error { display: block; margin-top: 4px; color: var(--bad); font-size: 10px; overflow-wrap: anywhere; }
 .console .node-management-table .inline-control .bandwidth-input { width: 48px; min-width: 0; flex: 0 1 48px; }
 .console .node-management-table .inline-control select { width: 1px; min-width: 0; flex: 1 1 auto; }
 .console .node-management-table .inline-control > span { flex: 0 0 auto; font-size: 10px; }
@@ -1596,6 +1600,7 @@ th small, td small { display: block; margin-top: 4px; }
   .console .migration-table td[data-label="阶段"],
   .console .migration-table td[data-label="状态"],
   .console .migration-table td[data-label="失败次数"] { grid-column: 1 / -1; }
+  .console .migration-table td[data-label="迁移结果"] { grid-column: 1 / -1; }
   .console .migration-table tr > th[scope="row"] { grid-column: 1 / -1; }
   .console .license-table td[data-label="选择"] {
     grid-column: 1;

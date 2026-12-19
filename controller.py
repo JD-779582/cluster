@@ -157,6 +157,9 @@ create table if not exists enrollment_tokens (
     cursor.execute("""create table if not exists jobs (id text primary key, job_type text not null, idempotency_key text not null unique, license_id text, instance_id text, node_id text, status text not null, attempts integer not null default 0, error_message text, created_at text not null, finished_at text)""")
     cursor.execute("alter table jobs add column if not exists source_node_id text")
     cursor.execute("alter table jobs add column if not exists source_container_id text")
+    cursor.execute("alter table jobs add column if not exists source_port integer")
+    cursor.execute("alter table jobs add column if not exists target_port integer")
+    cursor.execute("alter table jobs add column if not exists result_message text")
     cursor.execute("alter table jobs add column if not exists phase text not null default 'prepare'")
     cursor.execute("alter table jobs add column if not exists next_attempt_at timestamptz not null default now()")
     cursor.execute("""update jobs set status='interrupted', error_message='源容器身份缺失，无法恢复旧版任务'
@@ -346,6 +349,27 @@ def node_request(node, method, path, body=None):
     except urllib.error.HTTPError as error:
         detail = error.read().decode(errors="replace")
         raise NodeRequestError(error.code, detail) from error
+
+
+def update_node_api_url(node_id, api_url):
+    api_url = api_url.strip()
+    if not valid_node_api_url(api_url):
+        raise ValueError("控制 API 需填写可从中央面板访问的内网 HTTP 地址，或标准 443 端口的 HTTPS 域名")
+    node = next((item for item in node_rows() if item["id"] == node_id), None)
+    if not node:
+        raise ValueError("未找到该节点")
+    _, health = node_request({"id": node_id, "api_url": api_url}, "GET", "/v1/health")
+    if health.get("node_id") != node_id:
+        raise ValueError("控制 API 返回的节点 ID 不匹配")
+    checked_at = now_utc().isoformat(timespec="seconds")
+    active_instances = max(0, int(health.get("active_instances", 0)))
+    with db_lock, db.transaction():
+        updated = db.execute(
+            "update nodes set api_url=%s,api_ok=true,api_checked_at=%s,last_seen=%s,active_instances=%s where id=%s",
+            (api_url, checked_at, checked_at, active_instances, node_id),
+        )
+    if not updated.rowcount:
+        raise ValueError("节点记录已不存在")
 
 
 def node_rows():
@@ -771,6 +795,54 @@ def delete_license(license_id):
     return instance_id is not None
 
 
+def forget_unreachable_instance(license_id):
+    """Remove panel records only after the operator manually removes an unreachable source container."""
+    with db_lock:
+        preview = db.execute(
+            "select i.id,i.node_id,n.api_url from instances i join nodes n on n.id=i.node_id where i.license_id=%s",
+            (license_id,),
+        ).fetchone()
+    if not preview:
+        raise ValueError("卡密关联的实例记录不存在")
+    instance_id, expected_node_id, api_url = preview
+    try:
+        node_request({"id": expected_node_id, "api_url": api_url}, "GET", "/v1/health")
+    except (NodeRequestError, RuntimeError, OSError, urllib.error.URLError):
+        pass
+    else:
+        raise ValueError("节点控制 API 当前可用，请使用常规删除以确认容器已删除")
+
+    with db_lock, db.transaction():
+        license_row = db.execute(
+            "select id,kind,status,code_prefix from licenses where id=%s for update", (license_id,),
+        ).fetchone()
+        if not license_row:
+            raise ValueError("卡密不存在或已删除")
+        _, kind, license_status, code_prefix = license_row
+        instance = db.execute(
+            "select id,node_id,status,container_name,container_id from instances where license_id=%s for update",
+            (license_id,),
+        ).fetchone()
+        if not instance:
+            raise ValueError("卡密关联的实例记录不存在")
+        instance_id, node_id, instance_status, container_name, container_id = instance
+        if node_id != expected_node_id:
+            raise ValueError("实例所属节点已变化，请刷新后重试")
+        if instance_status not in ("active", "paused", "expired"):
+            raise ValueError("实例状态不允许移除记录")
+        if instance_has_migration(instance_id):
+            raise ValueError("实例正在迁移，请先处理迁移任务")
+        db.execute(
+            "insert into audit_logs(actor,action,target_type,target_id,payload) values('admin','forget_unreachable_instance','instance',%s,%s::jsonb)",
+            (instance_id, json.dumps({"license_id": license_id, "node_id": node_id,
+                                      "container_name": container_name, "container_id": container_id,
+                                      "warning": "container removal was confirmed manually"})),
+        )
+        db.execute("delete from instances where id=%s", (instance_id,))
+        db.execute("delete from licenses where id=%s", (license_id,))
+    return True
+
+
 def refresh_node_traffic():
     """Persist byte counters and rates between fresh samples of the same container."""
     for node in node_rows():
@@ -838,21 +910,22 @@ def enqueue_migration(license_id, expected_source, target_id):
         if not locked_node_capacity(db, target_id):
             raise ValueError("目标节点离线、暂停调度或容量已满")
         instance = db.execute(
-            "select id,node_id,status,expires_at,container_id from instances where license_id=%s for update",
+            "select id,node_id,status,expires_at,container_id,port from instances where license_id=%s for update",
             (license_id,),
         ).fetchone()
         if not instance or instance[1] != expected_source:
             raise ValueError("实例或源节点已变化，请刷新列表")
-        instance_id, source_id, status, expires_at, container_id = instance
+        instance_id, source_id, status, expires_at, container_id, source_port = instance
         if status != "active" or not expires_at or datetime.fromisoformat(expires_at) <= now_utc():
             raise ValueError("只有未到期的运行实例可以更换节点")
         if not re.fullmatch(r"[0-9a-f]{64}", container_id or ""):
             raise ValueError("当前实例缺少可验证的 Docker 容器 ID")
         job_id = secrets.token_hex(16)
         inserted = db.execute(
-            """insert into jobs(id,job_type,idempotency_key,license_id,instance_id,node_id,source_node_id,source_container_id,status,created_at)
-            values(%s,'migrate',%s,%s,%s,%s,%s,%s,'pending',%s) on conflict do nothing returning id""",
-            (job_id, job_id, license_id, instance_id, target_id, source_id, container_id, now_utc().isoformat(timespec="seconds")),
+            """insert into jobs(id,job_type,idempotency_key,license_id,instance_id,node_id,source_node_id,source_container_id,source_port,status,created_at)
+            values(%s,'migrate',%s,%s,%s,%s,%s,%s,%s,'pending',%s) on conflict do nothing returning id""",
+            (job_id, job_id, license_id, instance_id, target_id, source_id, container_id, source_port,
+             now_utc().isoformat(timespec="seconds")),
         ).fetchone()
         if not inserted:
             raise ValueError("该实例已有迁移或旧容器清理任务")
@@ -872,7 +945,7 @@ def enqueue_migration_batch(license_ids, target_id):
             raise ValueError("目标节点离线、暂停调度或剩余容量不足")
 
         instances = db.execute(
-            """select l.id,i.id,i.node_id,l.status,i.status,i.expires_at,i.container_id
+            """select l.id,i.id,i.node_id,l.status,i.status,i.expires_at,i.container_id,i.port
                from licenses l join instances i on i.license_id=l.id
                where l.id=any(%s) and l.kind='activation'
                order by l.id for update of l,i""",
@@ -883,7 +956,7 @@ def enqueue_migration_batch(license_ids, target_id):
 
         timestamp = now_utc().isoformat(timespec="seconds")
         jobs = []
-        for license_id, instance_id, source_id, license_status, instance_status, expires_at, container_id in instances:
+        for license_id, instance_id, source_id, license_status, instance_status, expires_at, container_id, source_port in instances:
             if license_status != "used" or instance_status != "active":
                 raise ValueError("批量迁移仅支持已开通且正在运行的实例")
             if source_id == target_id:
@@ -893,15 +966,15 @@ def enqueue_migration_batch(license_ids, target_id):
             if not re.fullmatch(r"[0-9a-f]{64}", container_id or ""):
                 raise ValueError("所选实例中有容器身份无法验证的项目")
             job_id = secrets.token_hex(16)
-            jobs.append((job_id, license_id, instance_id, source_id, container_id))
+            jobs.append((job_id, license_id, instance_id, source_id, container_id, source_port))
 
-        for job_id, license_id, instance_id, source_id, container_id in jobs:
+        for job_id, license_id, instance_id, source_id, container_id, source_port in jobs:
             inserted = db.execute(
                 """insert into jobs(id,job_type,idempotency_key,license_id,instance_id,node_id,
-                   source_node_id,source_container_id,status,created_at)
-                   values(%s,'migrate',%s,%s,%s,%s,%s,%s,'pending',%s)
+                   source_node_id,source_container_id,source_port,status,created_at)
+                   values(%s,'migrate',%s,%s,%s,%s,%s,%s,%s,'pending',%s)
                    on conflict do nothing returning id""",
-                (job_id, job_id, license_id, instance_id, target_id, source_id, container_id, timestamp),
+                (job_id, job_id, license_id, instance_id, target_id, source_id, container_id, source_port, timestamp),
             ).fetchone()
             if not inserted:
                 raise ValueError("所选实例中有项目已在迁移或等待容器清理，请刷新后重试")
@@ -914,7 +987,7 @@ def migration_source_matches(instance, source_id, container_id):
 
 
 def claim_migration_phase(connection, job):
-    job_id, instance_id, source_id, _, container_id, phase, status, attempts, next_attempt = job
+    job_id, instance_id, source_id, _, container_id, source_port, phase, status, attempts, next_attempt = job
     if phase == "prepare":
         with connection.transaction():
             instance = connection.execute(
@@ -932,7 +1005,7 @@ def claim_migration_phase(connection, job):
 
 
 def perform_migration_phase(connection, job, phase):
-    job_id, instance_id, source_id, target_id, container_id, *_ = job
+    job_id, instance_id, source_id, target_id, container_id, source_port, *_ = job
     if phase in ("cleanup", "cancel"):
         cleanup_id = source_id if phase == "cleanup" else target_id
         node = next((item for item in node_rows() if item["id"] == cleanup_id), None)
@@ -947,7 +1020,10 @@ def perform_migration_phase(connection, job, phase):
     target = next((item for item in node_rows() if item["id"] == target_id), None)
     if not target or not is_healthy(target):
         raise RuntimeError("目标节点暂时不可用")
-    _, created = node_request(target, "POST", "/v1/instances", {"instance_id": instance_id, "migration_id": job_id})
+    request_body = {"instance_id": instance_id, "migration_id": job_id}
+    if source_port is not None:
+        request_body["preferred_port"] = source_port
+    _, created = node_request(target, "POST", "/v1/instances", request_body)
     port = created.get("port")
     new_container_id = created.get("container_id", "")
     if not re.fullmatch(r"[0-9a-f]{64}", new_container_id) or type(port) is not int or not 1 <= port <= 65535:
@@ -965,14 +1041,21 @@ def perform_migration_phase(connection, job, phase):
         if not host_row or not (host := host_row[0] or host_row[1]):
             raise RuntimeError("目标节点未配置公网连接地址")
         address = f"{node_address_prefix(host)}:{port}"
+        if source_port is None:
+            result_message = f"目标节点随机分配端口 {port}"
+        elif port == source_port:
+            result_message = f"已沿用原端口 {port}"
+        else:
+            result_message = f"原端口 {source_port} 在目标节点不可用，已改用端口 {port}"
         connection.execute(
             """update instances set node_id=%s,container_id=%s,port=%s,public_host=%s,address=%s,container_name=%s,
             traffic_rx=0,traffic_tx=0,traffic_sampled_at=null,traffic_upload_rate=null,
             traffic_download_rate=null where id=%s""", (target_id, new_container_id, port, host, address, created.get("container_name"), instance_id),
         )
         connection.execute(
-            """update jobs set phase='cleanup',status='cleanup',attempts=0,next_attempt_at=now(),error_message=null where id=%s""",
-            (job_id,),
+            """update jobs set phase='cleanup',status='cleanup',attempts=0,next_attempt_at=now(),error_message=null,
+               target_port=%s,result_message=%s where id=%s""",
+            (port, result_message, job_id),
         )
         connection.execute(
             """insert into audit_logs(actor,action,target_type,target_id,payload)
@@ -988,7 +1071,7 @@ def process_migration_jobs(connection):
     if not connection.execute("select pg_try_advisory_lock(%s)", (lock_id,)).fetchone()[0]:
         return
     try:
-        jobs = connection.execute("""select id,instance_id,source_node_id,node_id,source_container_id,phase,status,attempts,next_attempt_at
+        jobs = connection.execute("""select id,instance_id,source_node_id,node_id,source_container_id,source_port,phase,status,attempts,next_attempt_at
             from jobs j where job_type='migrate' and (
                 (status in ('pending','running','cleanup') and next_attempt_at<=now())
                 or (phase='prepare' and status in ('pending','running','needs_attention') and exists (
@@ -1011,6 +1094,37 @@ def process_migration_jobs(connection):
                 logging.warning("Migration %s phase %s failed (attempt %s)", job[0], phase, attempts)
     finally:
         connection.execute("select pg_advisory_unlock(%s)", (lock_id,))
+
+
+def confirm_manual_migration_cleanup(job_id):
+    """Complete a migrated job after an administrator removes its old source container manually."""
+    with db_lock, db.transaction():
+        job = db.execute(
+            "select instance_id,source_node_id,node_id,phase,status,target_port,result_message from jobs "
+            "where id=%s and job_type='migrate' for update",
+            (job_id,),
+        ).fetchone()
+        if not job:
+            raise ValueError("没有找到迁移任务")
+        instance_id, source_id, target_id, phase, status, target_port, result_message = job
+        if phase != "cleanup" or status != "needs_attention":
+            raise ValueError("只有目标已开通且旧容器清理失败的任务可以手动完成")
+        current = db.execute("select node_id,status from instances where id=%s for update", (instance_id,)).fetchone()
+        if not current or current[0] != target_id or current[1] != "active":
+            raise ValueError("实例尚未切换到目标节点，不能完成迁移")
+        manual_note = "已由管理员确认手动清理旧源容器"
+        if result_message:
+            manual_note = f"{result_message}；{manual_note}"
+        db.execute(
+            "update jobs set status='succeeded',finished_at=%s,error_message=null,result_message=%s where id=%s",
+            (now_utc().isoformat(timespec="seconds"), manual_note, job_id),
+        )
+        db.execute(
+            "insert into audit_logs(actor,action,target_type,target_id,payload) values('admin','confirm_manual_migration_cleanup','instance',%s,%s::jsonb)",
+            (instance_id, json.dumps({"job_id": job_id, "source_node_id": source_id,
+                                      "target_node_id": target_id, "target_port": target_port,
+                                      "source_container_removal_confirmed": True})),
+        )
 
 
 def job_retry_loop():
@@ -1138,7 +1252,8 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
             "valid_instances": valid_instance_count,
             "new": unused_license_count,
         }
-        migrations = db.execute("""select id,instance_id,source_node_id,node_id,phase,status,attempts,created_at
+        migrations = db.execute("""select id,instance_id,source_node_id,node_id,phase,status,attempts,created_at,
+            source_port,target_port,result_message,error_message
             from jobs where job_type='migrate'
             order by (status in ('pending','running','cleanup','needs_attention')) desc,created_at desc limit 50""").fetchall()
     return admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error, migrations, view)
@@ -1487,6 +1602,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not updated.rowcount:
                     return self.send_admin_page("未找到该节点", 404)
                 return self.redirect_admin(f"节点 {node_id} 的客户连接地址已更新")
+            if action == "set_node_api_url":
+                node_id = form.get("node_id", [""])[0].strip()
+                api_url = form.get("api_url", [""])[0].strip()
+                try:
+                    update_node_api_url(node_id, api_url)
+                except (ValueError, RuntimeError, OSError, urllib.error.URLError) as error:
+                    return self.send_admin_page(f"控制 API 验证失败：{error}", 409)
+                return self.redirect_admin(f"节点 {node_id} 控制 API 已验证并保存")
             if action == "extend_instance":
                 license_id = form.get("license_id", [""])[0].strip()
                 try:
@@ -1521,6 +1644,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not retried.rowcount:
                     return self.send_admin_page("没有可重试的迁移任务", 409)
                 return self.redirect_admin("迁移任务已重新排队")
+            if action == "confirm_manual_migration_cleanup":
+                job_id = form.get("job_id", [""])[0].strip()
+                try:
+                    confirm_manual_migration_cleanup(job_id)
+                except ValueError as error:
+                    return self.send_admin_page(str(error), 409)
+                return self.redirect_admin("已记录手动清理确认，迁移任务已完成")
+            if action == "forget_unreachable_instance":
+                license_id = form.get("license_id", [""])[0].strip()
+                try:
+                    forget_unreachable_instance(license_id)
+                except ValueError as error:
+                    return self.send_admin_page(str(error), 409)
+                return self.redirect_admin("面板记录已移除。旧服务器容器需在该服务器上单独清理")
             if action in ("revoke_license", "revoke_instance"):
                 try:
                     deleted_instance = delete_license(form.get("license_id", [""])[0].strip())

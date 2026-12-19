@@ -327,6 +327,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
     capacity = 0
     node_rows = []
     overview_rows = []
+    nodes_by_id = {node["id"]: node for node in nodes}
     for node in nodes:
         healthy = is_healthy(node)
         online += healthy
@@ -364,6 +365,11 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         node_id = escape(node["id"], quote=True)
         node_name = escape(node["name"])
         api_url = escape(node["api_url"])
+        loopback_api_hint = (
+            '<small class="node-api-warning">回环地址指向中央面板自身</small>'
+            if not node.get("api_ok") and any(value in node["api_url"].lower() for value in ("127.0.0.1", "localhost", "[::1]"))
+            else ""
+        )
         cpu = float(node.get("cpu_usage", 0))
         memory = float(node.get("memory_usage", 0))
         disk = float(node.get("disk_usage", 0))
@@ -378,7 +384,10 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
             <input type="hidden" name="action" value="set_node_host"><input type="hidden" name="node_id" value="{node_id}">
             <input class="mono" name="public_host" aria-label="{node_name} 客户连接地址" value="{host}" maxlength="253" required><button class="secondary">保存</button>
           </form></td>
-          <td class="mono node-api-cell" data-label="控制 API" title="{api_url}">{api_url}</td>
+          <td data-label="控制 API"><form class="inline-control node-api-form" method="post" action="/admin">{csrf}
+            <input type="hidden" name="action" value="set_node_api_url"><input type="hidden" name="node_id" value="{node_id}">
+            <input class="mono" name="api_url" aria-label="{node_name} 控制 API 地址" value="{api_url}" maxlength="512" required><button class="secondary">验证并保存</button>
+          </form>{loopback_api_hint}</td>
           <td data-label="带宽上限"><form class="inline-control node-bandwidth-form" method="post" action="/admin">{csrf}
             <input type="hidden" name="action" value="set_node_bandwidth"><input type="hidden" name="node_id" value="{node_id}">
             <input class="mono bandwidth-input" type="number" name="bandwidth_mbps" min="1" max="100000" value="{int(node.get('bandwidth_mbps', 100))}" aria-label="{node_name} 带宽上限 Mbps" required><span>Mbps</span><button class="secondary">保存</button>
@@ -450,6 +459,14 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
           <button class="danger" data-confirm="删除卡密及其关联的雷达实例？此操作无法撤销。">删除</button>
         </form>"""
         action += delete_form
+        source_node = nodes_by_id.get(node_id)
+        if (kind == "activation" and instance_id and instance_state in ("active", "paused", "expired")
+                and source_node and not source_node.get("api_ok")):
+            action += f"""<form method='post' action='/admin'>{csrf}
+              <input type="hidden" name="action" value="forget_unreachable_instance">
+              <input type="hidden" name="license_id" value="{escape(license_id, quote=True)}">
+              <button class="secondary" data-confirm="只会从面板移除卡密和实例记录，不会删除旧服务器容器。请先在旧服务器停止并删除 {escape(container_name or '对应的 nexoradar 容器', quote=True)}。确认已经手动删除容器？">移除记录</button>
+            </form>"""
 
         if kind == "activation":
             traffic = (
@@ -736,18 +753,29 @@ def migration_table(migrations, csrf):
     states = {"pending": "等待执行", "running": "执行中", "cleanup": "等待清理", "needs_attention": "需重试",
               "succeeded": "已完成", "cancelled": "已取消", "interrupted": "旧版任务已中断", "failed": "失败"}
     rows = []
-    for job_id, instance_id, source, target, phase, status, attempts, created in migrations:
+    for job_id, instance_id, source, target, phase, status, attempts, created, source_port, target_port, result_message, error_message in migrations:
         retry = ""
         if status == "needs_attention":
-            retry = f"""<form method='post' action='/admin'>{csrf}
+            if phase == "cleanup":
+                retry = f"""<form method='post' action='/admin'>{csrf}
+                <input type="hidden" name="action" value="confirm_manual_migration_cleanup">
+                <input type="hidden" name="job_id" value="{escape(job_id)}">
+                <button class="secondary" data-confirm="此操作不会访问旧节点。请先确认旧服务器上的原容器已停止并删除，否则新旧两个雷达会同时运行。确认旧容器已手动清理？">确认旧容器已清理</button></form>"""
+            else:
+                retry = f"""<form method='post' action='/admin'>{csrf}
                 <input type="hidden" name="action" value="retry_migration">
                 <input type="hidden" name="job_id" value="{escape(job_id)}">
                 <button class="secondary">重试迁移</button></form>"""
+        result = escape(result_message or "")
+        if source_port is not None and target_port is not None and source_port != target_port:
+            result += f'<br><span class="state warn">端口已更换：{source_port} → {target_port}</span>'
+        if error_message:
+            result += f'<small class="migration-error">最近错误：{escape(error_message)}</small>'
         rows.append(f"""<tr><th scope="row" class="mono" data-label="任务" title="{escape(job_id)}">{escape(job_id[:12])}</th>
             <td class="mono" data-label="实例">{escape(instance_id or '—')}</td><td data-label="节点">{escape(source or '—')} → {escape(target or '—')}</td>
             <td data-label="阶段">{stages.get(phase, '—')}</td><td data-label="状态">{states.get(status, '—')}</td><td data-label="失败次数">{attempts}</td>
-            <td data-label="提交时间（UTC+8）">{escape(display_time(created))}</td><td data-label="操作">{retry}</td></tr>""")
-    return table("迁移任务", ("任务", "实例", "节点", "阶段", "状态", "失败次数", "提交时间（UTC+8）", "操作"), rows, "暂无迁移任务", "migration-table")
+            <td data-label="提交时间（UTC+8）">{escape(display_time(created))}</td><td data-label="迁移结果">{result or '—'}</td><td data-label="操作">{retry}</td></tr>""")
+    return table("迁移任务", ("任务", "实例", "节点", "阶段", "状态", "失败次数", "提交时间（UTC+8）", "迁移结果", "操作"), rows, "暂无迁移任务", "migration-table")
 
 
 SCRIPT = """<script>

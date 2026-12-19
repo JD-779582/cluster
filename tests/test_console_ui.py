@@ -94,6 +94,8 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("客户连接地址", page)
         self.assertIn('name="public_host"', page)
         self.assertIn('name="bandwidth_mbps"', page)
+        self.assertIn('name="api_url"', page)
+        self.assertIn('name="action" value="set_node_api_url"', page)
         self.assertIn('name="state"', page)
         self.assertIn("东京", page)
         self.assertIn("18.5%", page)
@@ -317,13 +319,71 @@ class CustomerPageTests(unittest.TestCase):
             message="",
             error=False,
             view="migrations",
-            migrations=(("task-123456789", "instance-1", "old-node", "new-node", "prepare", "pending", 0, "2026-12-17T00:00:00+00:00"),),
+            migrations=(("task-123456789", "instance-1", "old-node", "new-node", "prepare", "pending", 0, "2026-12-17T00:00:00+00:00", 23222, 24567, "原端口 23222 在目标节点不可用，已改用端口 24567", "旧节点 API 不可达"),),
         )
 
         self.assertIn('class="table-wrap migration-table-wrap"', page)
         self.assertIn('data-label="提交时间（UTC+8）"', page)
         self.assertIn('data-label="失败次数"', page)
         self.assertIn('.console .migration-table td[data-label="实例"],', page)
+        self.assertIn("原端口 23222 在目标节点不可用，已改用端口 24567", page)
+        self.assertIn("端口已更换：23222 → 24567", page)
+        self.assertIn("最近错误：旧节点 API 不可达", page)
+
+    def test_unreachable_legacy_instance_offers_record_removal_with_warning(self):
+        page = admin_page(
+            nodes=[{
+                "id": "legacy-node", "name": "旧节点", "public_host": "legacy.example.test",
+                "public_ip": "198.51.100.12", "api_url": "http://127.0.0.1:8081", "enabled": 1,
+                "state": "online", "last_seen": "2026-12-17T00:00:00+00:00", "api_ok": False,
+                "api_checked_at": None, "memory_usage": 10, "disk_usage": 10, "capacity": 100,
+                "active_instances": 1, "bandwidth_mbps": 100, "client_cidrs": [],
+            }],
+            node_counts={"legacy-node": 1},
+            licenses=[("legacy-license", "CRE30AA", 30, "activation", "used", "legacy-node", "legacy.example.test:9001", None, 0, 0, "legacy-instance", "nexoradar-9001", "active", "CRE30AA-1111-2222-3333")],
+            license_counts={"new": 0, "used": 1},
+            is_healthy=lambda node: False,
+            csrf_token="csrf-value",
+            message="",
+            error=False,
+            view="licenses",
+        )
+
+        self.assertIn('name="action" value="forget_unreachable_instance"', page)
+        self.assertIn("只会从面板移除卡密和实例记录，不会删除旧服务器容器", page)
+        self.assertIn("请先在旧服务器停止并删除 nexoradar-9001", page)
+        nodes_page = admin_page(
+            nodes=[{
+                "id": "legacy-node", "name": "旧节点", "public_host": "legacy.example.test",
+                "public_ip": "198.51.100.12", "api_url": "http://127.0.0.1:8081", "enabled": 1,
+                "state": "online", "last_seen": "2026-12-17T00:00:00+00:00", "api_ok": False,
+                "api_checked_at": None, "memory_usage": 10, "disk_usage": 10, "capacity": 100,
+                "active_instances": 1, "bandwidth_mbps": 100, "client_cidrs": [],
+            }],
+            node_counts={"legacy-node": 1}, licenses=[], license_counts={"new": 0},
+            is_healthy=lambda node: False, csrf_token="csrf-value", message="", error=False, view="nodes",
+        )
+        self.assertIn('<small class="node-api-warning">', nodes_page)
+        self.assertIn('name="action" value="set_node_api_url"', nodes_page)
+
+    def test_failed_source_cleanup_offers_explicit_manual_completion(self):
+        page = admin_page(
+            nodes=[],
+            node_counts={},
+            licenses=[],
+            license_counts={"new": 0, "used": 0},
+            is_healthy=lambda node: True,
+            csrf_token="csrf-value",
+            message="",
+            error=False,
+            view="migrations",
+            migrations=(("migration-123456789", "instance-1", "old-node", "new-node", "cleanup", "needs_attention", 4,
+                         "2026-12-17T00:00:00+00:00", 23222, 24567, "原端口 23222 在目标节点不可用，已改用端口 24567", "旧节点 API 不可达"),),
+        )
+
+        self.assertIn('name="action" value="confirm_manual_migration_cleanup"', page)
+        self.assertIn("旧容器已手动清理", page)
+        self.assertIn("端口已更换：23222 → 24567", page)
 
     def test_empty_node_table_stays_readable_on_mobile(self):
         page = admin_page(

@@ -162,7 +162,7 @@ class Docker:
             sock.close()
 
 
-def free_port():
+def free_port(preferred_port=None):
     docker = Docker()
     status, content = docker.request("GET", "/containers/json?all=1")
     if status != 200:
@@ -186,6 +186,17 @@ def free_port():
         for key, mappings in bindings.items():
             if key.endswith("/tcp"):
                 occupied.update(int(item["HostPort"]) for item in mappings or [] if item.get("HostPort"))
+    if (type(preferred_port) is int and PORT_MIN <= preferred_port <= PORT_MAX
+            and preferred_port not in occupied):
+        probe = socket.socket()
+        try:
+            probe.bind(("0.0.0.0", preferred_port))
+            return preferred_port
+        except OSError:
+            pass
+        finally:
+            probe.close()
+
     ports = list(range(PORT_MIN, PORT_MAX + 1))
     random.shuffle(ports)
     for port in ports:
@@ -328,6 +339,9 @@ class Handler(BaseHTTPRequestHandler):
         migration_id = data.get("migration_id")
         if migration_id is not None and (not isinstance(migration_id, str) or not re.fullmatch(r"[0-9a-f]{32}", migration_id)):
             return self.send_json(400, {"error": "invalid migration_id"})
+        preferred_port = data.get("preferred_port")
+        if preferred_port is not None and (type(preferred_port) is not int or not 1 <= preferred_port <= 65535):
+            return self.send_json(400, {"error": "invalid preferred_port"})
         docker = Docker()
         with allocation_lock:
             if migration_marker(migration_id or f"retired-{instance_id}").exists():
@@ -359,7 +373,7 @@ class Handler(BaseHTTPRequestHandler):
             if status != 404:
                 raise RuntimeError("Cannot inspect the radar container")
             for attempt in range(10):
-                port = free_port()
+                port = free_port(preferred_port if attempt == 0 and migration_id else None)
                 config = {
                     "Image": IMAGE,
                     "ExposedPorts": {"9000/tcp": {}},

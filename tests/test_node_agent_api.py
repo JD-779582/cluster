@@ -153,6 +153,56 @@ class NodeAgentApiTests(unittest.TestCase):
         ):
             self.assertEqual(agent.free_port(), 23002)
 
+    def test_free_port_prefers_requested_migration_port_when_available(self):
+        bound_ports = []
+
+        class ProbeSocket:
+            def bind(self, address):
+                bound_ports.append(address[1])
+
+            def close(self):
+                pass
+
+        class Docker:
+            def request(self, method, path):
+                return 200, b'[]'
+
+        with (
+            patch.object(agent, "PORT_MIN", 23001),
+            patch.object(agent, "PORT_MAX", 23003),
+            patch.object(agent, "Docker", Docker),
+            patch.object(agent.socket, "socket", side_effect=ProbeSocket),
+            patch.object(agent.random, "shuffle"),
+        ):
+            self.assertEqual(agent.free_port(23003), 23003)
+        self.assertEqual(bound_ports, [23003])
+
+    def test_free_port_falls_back_when_requested_migration_port_is_occupied(self):
+        bound_ports = []
+
+        class ProbeSocket:
+            def bind(self, address):
+                bound_ports.append(address[1])
+                if address[1] == 23001:
+                    raise OSError("address already in use")
+
+            def close(self):
+                pass
+
+        class Docker:
+            def request(self, method, path):
+                return 200, b'[]'
+
+        with (
+            patch.object(agent, "PORT_MIN", 23001),
+            patch.object(agent, "PORT_MAX", 23002),
+            patch.object(agent, "Docker", Docker),
+            patch.object(agent.socket, "socket", side_effect=ProbeSocket),
+            patch.object(agent.random, "shuffle"),
+        ):
+            self.assertEqual(agent.free_port(23001), 23002)
+        self.assertEqual(bound_ports, [23001, 23001, 23002])
+
     def test_active_radar_count_ignores_unrelated_port_containers(self):
         containers = [
             {"Labels": {"nexoradar.node_id": "test-node", "nexoradar.instance_id": "one"}, "Ports": [{"PublicPort": 9001}]},

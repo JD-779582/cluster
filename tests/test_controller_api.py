@@ -403,6 +403,26 @@ class ControllerApiTests(unittest.TestCase):
                 app.node_request(node, "GET", "/v1/health")
         urlopen.assert_not_called()
 
+    def test_update_node_api_url_probes_node_before_saving(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        api_url = "https://legacy-api.example.test"
+        node = {"id": "legacy-node", "api_url": "http://127.0.0.1:8081"}
+        with unittest.mock.patch.object(app, "node_rows", return_value=[node]), \
+             unittest.mock.patch.object(app, "node_request", return_value=(200, {"node_id": "legacy-node", "active_instances": 46})) as probe:
+            app.update_node_api_url("legacy-node", api_url)
+        probe.assert_called_once_with({"id": "legacy-node", "api_url": api_url}, "GET", "/v1/health")
+        self.assertTrue(any(query.startswith("update nodes set api_url=") for query in app.db.statements))
+
+    def test_update_node_api_url_rejects_node_id_mismatch_without_saving(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        with unittest.mock.patch.object(app, "node_rows", return_value=[{"id": "legacy-node"}]), \
+             unittest.mock.patch.object(app, "node_request", return_value=(200, {"node_id": "other-node"})):
+            with self.assertRaisesRegex(ValueError, "节点 ID 不匹配"):
+                app.update_node_api_url("legacy-node", "https://legacy-api.example.test")
+        self.assertFalse(any(query.startswith("update nodes set api_url=") for query in app.db.statements))
+
     def test_heartbeat_requires_token_and_updates_instance_count(self):
         app = self.controller
         app.db = FakeDatabase()
@@ -437,14 +457,14 @@ class ControllerApiTests(unittest.TestCase):
         app.db = database
         future = (app.now_utc() + app.timedelta(days=10)).isoformat(timespec="seconds")
         valid_rows = [
-            ("license-a", "instance-a", "source-a", "used", "active", future, "a" * 64),
-            ("license-b", "instance-b", "source-b", "used", "active", future, "b" * 64),
+            ("license-a", "instance-a", "source-a", "used", "active", future, "a" * 64, 23001),
+            ("license-b", "instance-b", "source-b", "used", "active", future, "b" * 64, 23002),
         ]
         original_execute = database.execute
 
         def execute(query, params=None):
             normalized = " ".join(query.lower().split())
-            if normalized.startswith("select l.id,i.id,i.node_id,l.status,i.status,i.expires_at,i.container_id"):
+            if normalized.startswith("select l.id,i.id,i.node_id,l.status,i.status,i.expires_at,i.container_id,i.port"):
                 return FakeResult(rows=valid_rows)
             if normalized.startswith("insert into jobs("):
                 database.jobs.append(params)
@@ -460,10 +480,11 @@ class ControllerApiTests(unittest.TestCase):
         self.assertEqual({job[3] for job in database.jobs}, {"instance-a", "instance-b"})
         self.assertEqual({job[4] for job in database.jobs}, {"target"})
         self.assertEqual({job[5] for job in database.jobs}, {"source-a", "source-b"})
+        self.assertEqual({job[7] for job in database.jobs}, {23001, 23002})
         self.assertEqual(database.transaction_count, 1)
 
         database.jobs.clear()
-        valid_rows[1] = ("license-b", "instance-b", "source-b", "used", "paused", future, "b" * 64)
+        valid_rows[1] = ("license-b", "instance-b", "source-b", "used", "paused", future, "b" * 64, 23002)
         with unittest.mock.patch.object(database, "execute", side_effect=execute):
             with self.assertRaisesRegex(ValueError, "正在运行"):
                 app.enqueue_migration_batch(["license-a", "license-b"], "target")
@@ -811,6 +832,18 @@ class ControllerApiTests(unittest.TestCase):
         with unittest.mock.patch.object(app, "delete_license", side_effect=ValueError("节点删除失败")):
             app.Handler.do_POST(used)
         self.assertEqual(used.response[0], 409)
+
+    def test_admin_can_forget_unreachable_instance_only_after_explicit_confirmation(self):
+        app = self.controller
+        app.sessions["forget-session"] = "forget-csrf"
+        request = self.make_admin_form({
+            "action": "forget_unreachable_instance", "license_id": "legacy-card", "csrf_token": "forget-csrf",
+        })
+        request.token_from_cookie = lambda: "forget-session"
+        with unittest.mock.patch.object(app, "forget_unreachable_instance", return_value=True) as forget:
+            app.Handler.do_POST(request)
+        forget.assert_called_once_with("legacy-card")
+        self.assertIn("旧服务器容器需在该服务器上单独清理", request.redirected)
 
     def test_typed_license_codes_match_duration_prefix_and_alphanumeric_groups(self):
         for kind, days, expected_prefix in (
