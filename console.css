@@ -1430,6 +1430,180 @@ th small, td small { display: block; margin-top: 4px; }
   .auth-heading h1 { font-size: 23px; }
 }
 
+/* Customer open/renew flows follow the supplied card-and-step reference. */
+.customer-app-shell {
+  --customer-paper: #fff;
+  --customer-line: #e2e8f0;
+  --customer-ink: #0f172a;
+  --customer-muted: #64748b;
+  min-height: 100vh;
+  padding-bottom: 48px;
+  background: #f5f7fb;
+  background-image: radial-gradient(rgba(51, 65, 85, .07) .65px, transparent .8px);
+  background-size: 18px 18px;
+}
+.customer-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  min-height: 62px;
+  padding: 8px 20px;
+  background: rgba(255, 255, 255, .96);
+  border-bottom: 1px solid #e2e8f0;
+  backdrop-filter: blur(10px);
+}
+.customer-topbar-inner {
+  display: flex;
+  width: min(100%, 1080px);
+  min-height: 44px;
+  align-items: center;
+  gap: 12px;
+}
+.customer-topbar .brand { color: #172033; font-size: 16px; }
+.customer-topbar .brand-mark { color: #2563eb; }
+.customer-brand-note { color: #64748b; font-size: 12px; }
+.customer-switch {
+  display: inline-flex;
+  width: auto;
+  gap: 5px;
+  margin-left: auto;
+  padding: 4px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+}
+.customer-switch a {
+  min-height: 36px;
+  padding: 7px 15px;
+  color: #526176;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.customer-switch a:hover { background: #fff; }
+.customer-switch a[aria-current="page"] {
+  color: #fff;
+  background: #2563eb;
+  border-color: #2563eb;
+}
+.customer-main {
+  width: min(100% - 32px, 1080px);
+  margin-top: 22px;
+  padding: 24px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-top: 2px solid #2563eb;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .045);
+}
+.customer-intro { margin-bottom: 18px; }
+.customer-page-heading { margin-bottom: 18px; }
+.customer-overline { color: #2563eb; font-size: 12px; }
+.customer-page-heading h1 { color: #172033; font-size: 25px; font-weight: 650; }
+.customer-page-heading p:last-child { margin-top: 4px; color: #64748b; font-size: 13px; }
+.customer-steps {
+  gap: 8px;
+  background: transparent;
+  border: 0;
+}
+.customer-steps li {
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 11px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+.customer-steps li:first-child { border-inline-start: 1px solid #e2e8f0; }
+.customer-steps li > span { color: #2563eb; background: #eff6ff; border-color: #dbeafe; }
+.customer-steps li > strong { font-size: 12px; }
+.customer-form .node-picker,
+.customer-form .redeem-code-panel,
+.customer-form .renewal-step-card {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .025);
+}
+.customer-form .node-picker { padding: 16px; background: #f8fafc; background-image: none; }
+.customer-form .node-picker-title { color: #172033; font-weight: 650; }
+.customer-form .node-option { border-radius: 8px; border-color: #e2e8f0; }
+.customer-form .node-option:has(input:checked) { background: #eff6ff; border-color: #93b5f8; box-shadow: 0 0 0 2px rgba(37, 99, 235, .08); }
+.customer-form .node-badge { border-radius: 999px; }
+.customer-form .node-badge.recommended { color: #1d4ed8; background: #eff6ff; }
+.customer-form .bandwidth-track { height: 6px; background: #e2e8f0; border-radius: 999px; }
+.customer-form .bandwidth-fill { border-radius: 999px; }
+.customer-form .redeem-code-panel { padding: 17px; background-image: none; }
+.customer-form .flow-step { color: #2563eb; }
+.customer-form .redeem-code-panel h2,
+.customer-form .renewal-step-card h2 { color: #172033; font-size: 15px; font-weight: 650; }
+.customer-form .redeem-code-panel textarea { min-height: 136px; border-color: #cbd5e1; border-radius: 8px; }
+.customer-form .redeem-code-panel button,
+.customer-form .renewal-step-card button { min-height: 44px; padding-inline: 18px; border-radius: 8px; font-size: 13px; }
+.customer-form.renewal-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(280px, .85fr);
+  align-items: start;
+  gap: 14px;
+}
+.customer-form.renewal-form:not(:has(.renewal-instance-card)) { grid-template-columns: minmax(0, 680px); }
+.customer-form .renewal-step-card { display: grid; align-content: start; gap: 14px; min-width: 0; padding: 18px; }
+.customer-form .renewal-step-card .flow-heading { align-items: flex-start; }
+.customer-form .renewal-step-card .flow-heading > div { flex: 1 1 auto; }
+.customer-form .renewal-step-card .flow-heading .button { flex: 0 0 auto; white-space: nowrap; }
+.customer-form .renewal-step-card label { gap: 7px; color: #475569; font-size: 12px; }
+.customer-form .renewal-step-card input { min-height: 44px; border-color: #cbd5e1; border-radius: 8px; font-family: "IBM Plex Mono", Consolas, monospace; }
+.customer-form .renewal-instance-card {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+.customer-form .renewal-instance-card > div { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 11px 12px; border-bottom: 1px solid #e2e8f0; }
+.customer-form .renewal-instance-card > div:nth-child(odd) { border-right: 1px solid #e2e8f0; }
+.customer-form .renewal-instance-card > div:nth-last-child(-n+2) { border-bottom: 0; }
+.customer-form .renewal-instance-card span { color: #64748b; font-size: 11px; }
+.customer-form .renewal-instance-card strong { min-width: 0; overflow-wrap: anywhere; color: #172033; font-size: 12px; font-weight: 550; }
+.customer-form .renewal-instance-card strong.mono { font-size: 11px; }
+.customer-form .renewal-step-card .btn-primary { width: 100%; color: #fff; background: #2563eb; border-color: #2563eb; }
+.customer-form .renewal-step-card .btn-primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
+.customer-main > .notice { border-radius: 8px; }
+.customer-main .result { border-radius: 8px; }
+.customer-main .result.connected { background: #f8fafc; border-color: #d7e0ec; }
+.customer-main .connection { align-items: center; }
+.customer-main .connection strong { color: #172033; font-size: 17px; }
+.customer-main .connection-details { border-top-color: #e2e8f0; }
+.customer-main .connection-details dd .copy { border-radius: 6px; }
+
+@media (max-width: 760px) {
+  .customer-topbar { padding-inline: 12px; }
+  .customer-topbar-inner { gap: 8px; }
+  .customer-brand-note { display: none; }
+  .customer-main { width: calc(100% - 20px); margin-top: 12px; padding: 16px 13px; }
+  .customer-page-heading { align-items: flex-start; gap: 8px; }
+  .customer-page-heading h1 { font-size: 23px; }
+  .customer-steps { gap: 5px; }
+  .customer-steps li { min-height: 46px; flex-direction: row; align-items: center; gap: 6px; padding: 7px 6px; }
+  .customer-steps li > span { width: 20px; height: 20px; flex-basis: 20px; }
+  .customer-steps li > strong { font-size: 10px; line-height: 1.3; }
+  .customer-form.renewal-form { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 420px) {
+  .customer-switch { gap: 3px; padding: 3px; }
+  .customer-switch a { min-height: 36px; padding: 6px 10px; font-size: 12px; }
+  .customer-main { padding-inline: 11px; }
+  .customer-steps { gap: 4px; }
+  .customer-steps li { gap: 4px; padding-inline: 5px; }
+  .customer-steps li > strong { font-size: 9px; }
+  .customer-form .renewal-step-card { padding: 13px; }
+  .customer-form .renewal-instance-card { grid-template-columns: minmax(0, 1fr); }
+  .customer-form .renewal-instance-card > div:nth-child(odd) { border-right: 0; }
+  .customer-form .renewal-instance-card > div:nth-last-child(-n+2) { border-bottom: 1px solid #e2e8f0; }
+  .customer-form .renewal-instance-card > div:last-child { border-bottom: 0; }
+  .customer-form .renewal-step-card .flow-heading .button { padding-inline: 9px; font-size: 11px; }
+}
+
 @media (max-width: 760px) {
   .console { align-content: start; }
   .console .sidebar {

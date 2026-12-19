@@ -662,6 +662,29 @@ def extend_instance(activation_code, days, renewal_code=None):
     return extend_instance_by_id(activation[0], days, renewal[0] if renewal else None)
 
 
+def renewal_instance_details(activation_code):
+    with db_lock:
+        activation = find_license(activation_code, "activation")
+        if not activation or activation[2] not in ("used", "expired"):
+            raise ValueError("原开通卡密无效或尚未开通")
+        instance = db.execute(
+            """select i.id,i.address,i.expires_at,i.status,n.name from instances i
+               join nodes n on n.id=i.node_id where i.license_id=%s
+               and i.status in ('active','paused','expired')""",
+            (activation[0],),
+        ).fetchone()
+    if not instance:
+        raise ValueError("没有找到这张开通卡密对应的实例")
+    instance_id, address, expires_at, status, node_name = instance
+    return {
+        "id": instance_id,
+        "address": address or "—",
+        "expires_at": expires_at or "",
+        "status": status,
+        "node_name": node_name,
+    }
+
+
 def extend_instance_by_id(activation_id, days, renewal_id=None):
     nodes = {node["id"]:node for node in node_rows()}
     with db_lock, db.transaction():
@@ -1214,7 +1237,7 @@ def provision_loop():
         threading.Event().wait(5)
 
 
-def page(mode="redeem", message="", csrf_token="", results=(), error=False, enrollment_error=None, view="overview"):
+def page(mode="redeem", message="", csrf_token="", results=(), error=False, enrollment_error=None, view="overview", renewal_instance=None, activation_code=""):
     if mode != "admin":
         node_options = ()
         if mode == "redeem":
@@ -1222,7 +1245,7 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
                 node_options = redeem_node_options()
             except Exception:
                 logging.exception("Could not render current redeem node options")
-        return customer_page(mode, message, results, error, node_options)
+        return customer_page(mode, message, results, error, node_options, renewal_instance, activation_code)
 
     nodes = node_rows()
     with db_lock:
@@ -1802,6 +1825,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_admin_page("安全校验失败，请刷新页面后重试", 403)
             activation_code = form.get("activation_code", [""])[0].strip()
             renewal_code = form.get("renewal_code", [""])[0].strip()
+            if not admin_renewal and form.get("action", [""])[0] == "lookup_instance":
+                try:
+                    instance = renewal_instance_details(activation_code)
+                    return self.send_page(page("renew", renewal_instance=instance, activation_code=activation_code))
+                except ValueError as error:
+                    return self.send_page(page("renew", str(error), error=True, activation_code=activation_code), 400)
             try:
                 if admin_renewal:
                     days = int(form.get("days", ["0"])[0])
@@ -1816,7 +1845,14 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as error:
                 if admin_renewal:
                     return self.send_admin_page(str(error), 400)
-                return self.send_page(page("renew", str(error), error=True), 400)
+                try:
+                    renewal_instance = renewal_instance_details(activation_code)
+                except ValueError:
+                    renewal_instance = None
+                return self.send_page(
+                    page("renew", str(error), error=True, renewal_instance=renewal_instance, activation_code=activation_code),
+                    400,
+                )
 
         if self.path == "/redeem":
             output = []

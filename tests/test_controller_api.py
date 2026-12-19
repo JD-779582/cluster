@@ -423,6 +423,59 @@ class ControllerApiTests(unittest.TestCase):
                 app.update_node_api_url("legacy-node", "https://legacy-api.example.test")
         self.assertFalse(any(query.startswith("update nodes set api_url=") for query in app.db.statements))
 
+    def test_renewal_instance_lookup_requires_used_activation_card(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        with unittest.mock.patch.object(app, "find_license", return_value=("activation-id", 30, "used")), \
+             unittest.mock.patch.object(app.db, "execute", return_value=FakeResult((
+                 "instance-id", "hk1.example.test:24000", "2027-01-01T00:00:00+00:00", "active", "香港1",
+             ))) as query:
+            instance = app.renewal_instance_details("CRE30AA-AAAA-BBBB-CCCC")
+        self.assertEqual(instance["id"], "instance-id")
+        self.assertEqual(instance["address"], "hk1.example.test:24000")
+        query.assert_called_once()
+
+        with unittest.mock.patch.object(app, "find_license", return_value=("activation-id", 30, "new")):
+            with self.assertRaisesRegex(ValueError, "无效或尚未开通"):
+                app.renewal_instance_details("CRE30AA-AAAA-BBBB-CCCC")
+
+    def test_public_renewal_lookup_renders_verified_instance_without_extending(self):
+        app = self.controller
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/renew"
+        raw = b"action=lookup_instance&activation_code=CRE30AA-AAAA-BBBB-CCCC"
+        request.rfile = io.BytesIO(raw)
+        request.headers = {"Content-Length": str(len(raw))}
+        request.send_page = lambda body, status=200, headers=None: setattr(request, "response", (body, status))
+        instance = {"id": "instance-id", "address": "hk1.example.test:24000", "status": "active"}
+        with unittest.mock.patch.object(app, "renewal_instance_details", return_value=instance) as lookup, \
+             unittest.mock.patch.object(app, "page", return_value="renewal-preview") as render, \
+             unittest.mock.patch.object(app, "extend_instance") as extend:
+            app.Handler.do_POST(request)
+        lookup.assert_called_once_with("CRE30AA-AAAA-BBBB-CCCC")
+        render.assert_called_once_with("renew", renewal_instance=instance, activation_code="CRE30AA-AAAA-BBBB-CCCC")
+        extend.assert_not_called()
+        self.assertEqual(request.response, ("renewal-preview", 200))
+
+    def test_failed_public_renewal_keeps_verified_instance_for_retry(self):
+        app = self.controller
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/renew"
+        raw = b"action=confirm_renewal&activation_code=CRE30AA-AAAA-BBBB-CCCC&renewal_code=REN30AA-AAAA-BBBB-CCCC"
+        request.rfile = io.BytesIO(raw)
+        request.headers = {"Content-Length": str(len(raw))}
+        request.send_page = lambda body, status=200, headers=None: setattr(request, "response", (body, status))
+        instance = {"id": "instance-id", "address": "hk1.example.test:24000", "status": "active"}
+        with unittest.mock.patch.object(app, "extend_instance", side_effect=ValueError("续期卡密无效")), \
+             unittest.mock.patch.object(app, "renewal_instance_details", return_value=instance), \
+             unittest.mock.patch.object(app, "page", return_value="renewal-retry") as render:
+            app.Handler.do_POST(request)
+        render.assert_called_once_with(
+            "renew", "续期卡密无效", error=True,
+            renewal_instance=instance, activation_code="CRE30AA-AAAA-BBBB-CCCC",
+        )
+        self.assertEqual(request.response, ("renewal-retry", 400))
+
     def test_heartbeat_requires_token_and_updates_instance_count(self):
         app = self.controller
         app.db = FakeDatabase()

@@ -216,6 +216,23 @@ class CustomerPageTests(unittest.TestCase):
 
         renewal_page = customer_page("renew", "", (), False)
         self.assertIn('<a href="/renew" aria-current="page">续期雷达</a>', renewal_page)
+        self.assertIn('name="action" value="lookup_instance"', renewal_page)
+        self.assertIn("查找续期实例", renewal_page)
+        self.assertNotIn('name="renewal_code"', renewal_page)
+
+        selected_instance_page = customer_page(
+            "renew", "", (), False,
+            renewal_instance={
+                "id": "instance-123", "node_name": "香港1", "address": "hk1.example.test:24000",
+                "expires_at": "2027-01-01T00:00:00+00:00", "status": "active",
+            },
+            activation_code="CRE30AA-AAAA-BBBB-CCCC",
+        )
+        self.assertIn('class="renewal-instance-card"', selected_instance_page)
+        self.assertIn("hk1.example.test:24000", selected_instance_page)
+        self.assertIn('name="renewal_code"', selected_instance_page)
+        self.assertIn('name="activation_code" value="CRE30AA-AAAA-BBBB-CCCC"', selected_instance_page)
+        self.assertIn('name="action" value="confirm_renewal"', selected_instance_page)
 
     def test_activation_license_list_shows_full_codes_controls_and_no_action_dash(self):
         page = admin_page(
