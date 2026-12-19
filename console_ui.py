@@ -186,7 +186,7 @@ def redeem_node_picker(nodes):
     </section>"""
 
 
-def customer_page(mode, message, results, error, node_options=(), renewal_instance=None, activation_code=""):
+def customer_page(mode, message, results, error, node_options=(), renewal_instance=None, activation_code="", admin_login_path="/admin"):
     if mode == "login":
         title = "管理员登录"
         return document(title, f"""<main class="auth-shell">
@@ -205,7 +205,7 @@ def customer_page(mode, message, results, error, node_options=(), renewal_instan
             <div class="auth-form-panel">
               <div class="auth-heading"><p class="eyebrow">管理员入口</p><h1 id="auth-title">登录管理面板</h1><p class="helper">输入管理员密码以继续</p></div>
               {notice(message, error=True)}
-              <form class="form-stack" method='post' action='/admin'>
+              <form class="form-stack" method='post' action='{escape(admin_login_path, quote=True)}'>
                 <label>管理员密码<input name="password" type="password" autocomplete="current-password" required></label>
                 <button>登录</button>
               </form>
@@ -339,7 +339,7 @@ def table(title, headings, rows, empty, table_class="", table_id=""):
       <table{id_attribute} class="{table_class}"><thead><tr>{headers}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>"""
 
 
-def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error=None, migrations=(), view="overview"):
+def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error=None, migrations=(), view="overview", admin_login_path="/admin"):
     if view not in ADMIN_PAGE_PATHS:
         view = "overview"
     return_path = ADMIN_PAGE_PATHS[view]
@@ -694,6 +694,15 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
           <label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required></label>
         </div>
         <div class="form-actions"><button>更新密码</button><p class="helper">新密码至少 12 个字符。更新后其他管理员会话将退出。</p></div>
+      </form>
+      <form class="panel admin-entry-form" method='post' action='/admin'>{csrf}
+        <input type="hidden" name="action" value="set_admin_login_path">
+        <div><h2>管理员登录入口</h2><p class="helper">保存后当前登录会话保持有效。请记住新路径，会话失效后从该路径登录。</p></div>
+        <div class="form-grid admin-entry-grid">
+          <label>当前密码<input name="current_password" type="password" autocomplete="current-password" required></label>
+          <label>登录路径<input name="admin_login_path" type="text" inputmode="url" autocomplete="off" value="{escape(admin_login_path, quote=True)}" pattern="/[A-Za-z0-9_-]{{8,64}}" minlength="9" maxlength="65" required></label>
+        </div>
+        <div class="form-actions"><button>更新登录入口</button><p class="helper">以 / 开头，后接 8–64 位英文字母、数字、连字符或下划线。</p></div>
       </form>"""
 
     page_content = {

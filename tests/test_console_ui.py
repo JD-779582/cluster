@@ -230,6 +230,15 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn('name="password"', page)
         self.assertIn('action=\'/admin\'', page)
         self.assertIn("返回用户兑换", page)
+        self.assertIn(".auth-header .brand { gap: 8px; color: var(--auth-ink); font-size: 18px; }", page)
+        self.assertIn(".auth-context h2 { margin-bottom: 8px; color: #fff; font-size: 26px;", page)
+        self.assertIn(".auth-heading h1 { color: var(--auth-ink); font-size: 28px;", page)
+        self.assertIn(".auth-form-panel label { gap: 7px; color: #3f4d5c; font-size: 14px; }", page)
+        self.assertIn(".auth-form-panel input {", page)
+        self.assertIn("font-size: 16px;", page)
+        self.assertIn(".auth-context h2 { margin-bottom: 4px; font-size: 21px; }", page)
+        self.assertIn(".auth-capabilities li {", page)
+        self.assertIn("font-size: 12px;", page)
 
     def test_customer_redeem_uses_data_dense_service_shell(self):
         page = customer_page("redeem", "", (), False)

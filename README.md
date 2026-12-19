@@ -34,6 +34,13 @@ sudo bash ./deploy-controller.sh panel.example.com
 
 登录后可在管理面板的“账户安全”区域修改管理员密码。操作时需要验证当前密码，新密码使用 Argon2id 哈希并保存到持久化 `controller-data` 卷中的 `/data/admin-password.hash`，其他已登录会话会退出。保留 `controller-data` 卷，以便容器重建后继续使用新密码。首次部署和该文件不存在时，面板仍使用 `.env` 中的初始管理员密码或哈希。
 
+“账户安全”页面还可修改管理员登录入口。默认入口为 `/admin`。自定义入口须以 `/` 开头，后接 8–64 位英文字母、数字、连字符或下划线，并保存在持久化 `controller-data` 卷的 `/data/admin-login-path`。保存时须重新输入当前管理员密码并通过 CSRF 校验。修改后当前会话继续有效，未登录访问默认 `/admin` 及其他后台页面会返回 404。保留 `controller-data` 卷并将登录入口文件纳入备份。如果忘记自定义路径，可在项目目录运行以下命令删除设置并重启控制器，入口会恢复为 `/admin`。
+
+```bash
+docker compose exec controller python -c 'from pathlib import Path; Path("/data/admin-login-path").unlink(missing_ok=True)'
+docker compose restart controller
+```
+
 也可在首次部署前用 Argon2id 配置管理员密码。更新镜像后可运行以下命令生成摘要：
 
 ```bash
@@ -42,7 +49,7 @@ docker compose exec controller python -c 'from argon2 import PasswordHasher; fro
 
 将输出放入 `.env` 中的 `ADMIN_PASSWORD_HASH='这里填写完整摘要'`。使用单引号保留摘要中的美元符号。删除原 `ADMIN_PASSWORD` 配置并执行 `docker compose up -d --force-recreate controller` 后，用生成摘要时输入的密码登录。管理登录同一来源地址 5 分钟内最多尝试 5 次。
 
-访问 `https://panel.example.com/admin` 登录。若主机已有 Docker 网络使用默认子网，先修改 `.env` 中的 `EDGE_SUBNET` 和 `BACKEND_SUBNET`。给 `CADDY_IP` 和 `CONTROLLER_EDGE_IP` 在边缘子网内分别分配一个地址，并将 `TRUSTED_PROXY_CIDRS` 更新为新的 Caddy 地址，再启动服务。
+首次部署访问 `https://panel.example.com/admin` 登录。设置自定义入口后，使用“账户安全”页面显示的路径登录。若主机已有 Docker 网络使用默认子网，先修改 `.env` 中的 `EDGE_SUBNET` 和 `BACKEND_SUBNET`。给 `CADDY_IP` 和 `CONTROLLER_EDGE_IP` 在边缘子网内分别分配一个地址，并将 `TRUSTED_PROXY_CIDRS` 更新为新的 Caddy 地址，再启动服务。
 
 常用检查命令：
 
@@ -66,6 +73,7 @@ curl -fsS https://panel.example.com/health
 | `PANEL_DOMAIN` | 部署脚本参数 | 面板 HTTPS 域名，DNS 必须指向中央服务器。 |
 | `ADMIN_PASSWORD` | 首次安装时随机生成 | 管理员登录密码，属于秘密。`ADMIN_PASSWORD` 与 `ADMIN_PASSWORD_HASH` 必须至少配置一个。 |
 | `ADMIN_PASSWORD_HASH` | 空 | 初始管理员密码的可选 Argon2id 摘要。面板保存的新密码位于持久化 `controller-data` 卷中，并优先使用。 |
+| `ADMIN_LOGIN_PATH_FILE` | `/data/admin-login-path` | 自定义管理员登录入口路径文件。文件位于持久化 `controller-data` 卷中，需随该卷备份。 |
 | `POSTGRES_DB`、`POSTGRES_USER` | `nexoradar` | PostgreSQL 数据库名和用户。初始化后更改需要迁移数据库。 |
 | `POSTGRES_PASSWORD` | 首次安装时随机生成 | PostgreSQL 凭证，属于秘密，需与数据库卷一起保管。 |
 | `LICENSE_HASH_KEY` | 首次安装时随机生成 | 卡密 HMAC 密钥，属于长期秘密。卡密生成后不可更换，否则已有卡密无法验证。 |

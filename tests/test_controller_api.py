@@ -251,11 +251,12 @@ class ControllerApiTests(unittest.TestCase):
     def setUpClass(cls):
         cls.original_environment = {
             name:os.environ.get(name)
-            for name in ("ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_PASSWORD_FILE", "NODE_SECRETS_FILE", "DATABASE_URL", "LICENSE_HASH_KEY")
+            for name in ("ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_PASSWORD_FILE", "ADMIN_LOGIN_PATH_FILE", "NODE_SECRETS_FILE", "DATABASE_URL", "LICENSE_HASH_KEY")
         }
         cls.tempdir = tempfile.TemporaryDirectory()
         os.environ["ADMIN_PASSWORD"] = "test-only"
         os.environ["ADMIN_PASSWORD_FILE"] = str(Path(cls.tempdir.name) / "admin-password.hash")
+        os.environ["ADMIN_LOGIN_PATH_FILE"] = str(Path(cls.tempdir.name) / "admin-login-path")
         os.environ["LICENSE_HASH_KEY"] = "test-only-card-hash-key-with-at-least-32-characters"
         os.environ.pop("ADMIN_PASSWORD_HASH", None)
         os.environ["NODE_SECRETS_FILE"] = str(Path(cls.tempdir.name) / "node-secrets.json")
@@ -279,6 +280,11 @@ class ControllerApiTests(unittest.TestCase):
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
+
+    def setUp(self):
+        self.controller.ADMIN_LOGIN_PATH = "/admin"
+        self.controller.login_attempts.clear()
+        Path(self.controller.ADMIN_LOGIN_PATH_FILE).unlink(missing_ok=True)
 
     def make_request(self, path, data, authorization=""):
         harness = HandlerHarness()
@@ -1077,6 +1083,131 @@ class ControllerApiTests(unittest.TestCase):
         self.assertNotEqual(app.sessions["password-session"], "password-csrf")
         self.assertTrue(Path(app.ADMIN_PASSWORD_FILE).is_file())
 
+    def test_admin_login_path_requires_a_safe_single_segment(self):
+        app = self.controller
+        self.assertEqual(app.validate_admin_login_path("/manage-entry-2026"), "/manage-entry-2026")
+        self.assertEqual(app.validate_admin_login_path("/admin"), "/admin")
+        for invalid_path in ("/short", "/two/segments-entry", "/admin/security", "/invalid.path-2026", "/path?query-2026"):
+            with self.subTest(path=invalid_path), self.assertRaises(ValueError):
+                app.validate_admin_login_path(invalid_path)
+
+    def test_admin_can_update_login_path_after_password_and_csrf_checks(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.sessions["login-path-session"] = "login-path-csrf"
+        path_file = Path(app.ADMIN_LOGIN_PATH_FILE)
+        request = self.make_admin_form({
+            "action": "set_admin_login_path",
+            "csrf_token": "login-path-csrf",
+            "return_to": "/admin/security",
+            "current_password": "test-only",
+            "admin_login_path": "/manage-entry-2026",
+        })
+        request.token_from_cookie = lambda: "login-path-session"
+        request.client_ip = lambda: "198.51.100.82"
+
+        app.Handler.do_POST(request)
+
+        self.assertEqual(app.ADMIN_LOGIN_PATH, "/manage-entry-2026")
+        self.assertEqual(path_file.read_text(encoding="utf-8").strip(), "/manage-entry-2026")
+        self.assertEqual(app.load_admin_login_path(), "/manage-entry-2026")
+        self.assertIn("管理员登录入口已更新：/manage-entry-2026", request.redirected)
+        self.assertIn("login-path-session", app.sessions)
+
+        invalid = self.make_admin_form({
+            "action": "set_admin_login_path",
+            "csrf_token": "login-path-csrf",
+            "return_to": "/admin/security",
+            "current_password": "test-only",
+            "admin_login_path": "/bad",
+        })
+        invalid.token_from_cookie = lambda: "login-path-session"
+        invalid.client_ip = lambda: "198.51.100.82"
+        app.Handler.do_POST(invalid)
+        self.assertEqual(invalid.response[0], 400)
+        self.assertEqual(app.ADMIN_LOGIN_PATH, "/manage-entry-2026")
+
+        wrong_password = self.make_admin_form({
+            "action": "set_admin_login_path",
+            "csrf_token": "login-path-csrf",
+            "return_to": "/admin/security",
+            "current_password": "wrong-password",
+            "admin_login_path": "/another-entry-2026",
+        })
+        wrong_password.token_from_cookie = lambda: "login-path-session"
+        wrong_password.client_ip = lambda: "198.51.100.84"
+        app.Handler.do_POST(wrong_password)
+        self.assertEqual(wrong_password.response[0], 403)
+        self.assertEqual(app.ADMIN_LOGIN_PATH, "/manage-entry-2026")
+
+    def test_custom_path_is_the_only_unauthenticated_admin_login_route(self):
+        app = self.controller
+        app.ADMIN_LOGIN_PATH = "/manage-entry-2026"
+        app.sessions.clear()
+
+        def get_request(path):
+            request = app.Handler.__new__(app.Handler)
+            request.path = path
+            request.response = None
+            request.send_page = lambda body, status=200, headers=None: setattr(request, "response", (status, body, headers))
+            request.is_admin = lambda: False
+            return request
+
+        old_entry = get_request("/admin")
+        app.Handler.do_GET(old_entry)
+        self.assertEqual(old_entry.response[0], 404)
+
+        protected_page = get_request("/admin/security")
+        app.Handler.do_GET(protected_page)
+        self.assertEqual(protected_page.response[0], 404)
+
+        login_page = get_request("/manage-entry-2026")
+        app.Handler.do_GET(login_page)
+        self.assertEqual(login_page.response[0], 200)
+        self.assertIn("action='/manage-entry-2026'", login_page.response[1])
+
+    def test_custom_admin_login_post_authenticates_and_returns_to_admin(self):
+        app = self.controller
+        app.ADMIN_LOGIN_PATH = "/manage-entry-2026"
+        app.sessions.clear()
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/manage-entry-2026"
+        request.rfile = io.BytesIO(b"password=test-only")
+        request.headers = {"Content-Length": "18"}
+        request.client_ip = lambda: "198.51.100.83"
+        request.is_admin = lambda: False
+        request.response_headers = {}
+        request.response = None
+        request.send_response = lambda status: setattr(request, "status", status)
+        request.send_header = lambda key, value: request.response_headers.__setitem__(key, value)
+        request.end_headers = lambda: None
+        request.wfile = io.BytesIO()
+        app.Handler.do_POST(request)
+
+        self.assertEqual(request.status, 303)
+        self.assertEqual(request.response_headers["Location"], "/admin")
+        self.assertIn("Path=/admin", request.response_headers["Set-Cookie"])
+        self.assertEqual(len(app.sessions), 1)
+
+    def test_logout_returns_to_custom_admin_login_path(self):
+        app = self.controller
+        app.ADMIN_LOGIN_PATH = "/manage-entry-2026"
+        app.sessions["logout-session"] = "logout-csrf"
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/admin/logout"
+        request.rfile = io.BytesIO(b"csrf_token=logout-csrf")
+        request.headers = {"Content-Length": "22"}
+        request.response_headers = {}
+        request.send_page = lambda body, status=200, headers=None: (setattr(request, "status", status), request.response_headers.update(headers or {}))
+        request.token_from_cookie = lambda: "logout-session"
+        request.csrf_valid = lambda form: form.get("csrf_token") == ["logout-csrf"]
+
+        app.Handler.do_POST(request)
+
+        self.assertEqual(request.status, 303)
+        self.assertEqual(request.response_headers["Location"], "/manage-entry-2026")
+        self.assertNotIn("logout-session", app.sessions)
+
     def test_admin_password_change_rejects_wrong_current_password_and_mismatch(self):
         app = self.controller
         app.db = FakeDatabase()
@@ -1157,6 +1288,13 @@ class ControllerApiTests(unittest.TestCase):
         self.assertIn('name="current_password"', page)
         self.assertIn('name="new_password"', page)
         self.assertIn('name="confirm_password"', page)
+        self.assertIn('name="admin_login_path"', page)
+        self.assertIn('value="/admin" pattern="/[A-Za-z0-9_-]{8,64}"', page)
+        self.assertIn('name="action" value="set_admin_login_path"', page)
+
+        app.ADMIN_LOGIN_PATH = "/manage-entry-2026"
+        updated_page = app.page("admin", csrf_token=app.sessions["page-session"], view="security")
+        self.assertIn('value="/manage-entry-2026" pattern="/[A-Za-z0-9_-]{8,64}"', updated_page)
 
         overview = app.page("admin", csrf_token=app.sessions["page-session"], view="overview")
         self.assertNotIn('name="current_password"', overview)

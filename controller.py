@@ -39,6 +39,7 @@ DATABASE_URL = os.environ.get("DATABASE_URL")
 ADMIN_PASSWORD_HASH = os.environ.get("ADMIN_PASSWORD_HASH", "")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 ADMIN_PASSWORD_FILE = os.environ.get("ADMIN_PASSWORD_FILE", "/data/admin-password.hash")
+ADMIN_LOGIN_PATH_FILE = os.environ.get("ADMIN_LOGIN_PATH_FILE", "/data/admin-login-path")
 PASSWORD_HASHER = PasswordHasher()
 admin_password_lock = threading.Lock()
 if ADMIN_PASSWORD_HASH:
@@ -67,6 +68,57 @@ ADMIN_ROUTE_VIEWS = {
     "/admin/renew": "renewal",
     "/admin/security": "security",
 }
+
+
+def validate_admin_login_path(path):
+    if path == "/admin":
+        return path
+    if not isinstance(path, str) or not re.fullmatch(r"/[A-Za-z0-9_-]{8,64}", path):
+        raise ValueError("登录路径须以 / 开头，后接 8–64 位英文字母、数字、连字符或下划线")
+    if path in ADMIN_ROUTE_VIEWS or path.startswith("/admin/"):
+        raise ValueError("登录路径与后台管理路由冲突")
+    return path
+
+
+def load_admin_login_path():
+    try:
+        with open(ADMIN_LOGIN_PATH_FILE, encoding="utf-8") as path_file:
+            saved_path = path_file.read().strip()
+    except FileNotFoundError:
+        return "/admin"
+    return validate_admin_login_path(saved_path)
+
+
+def save_admin_login_path(path):
+    validated_path = validate_admin_login_path(path)
+    directory = os.path.dirname(os.path.abspath(ADMIN_LOGIN_PATH_FILE))
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    descriptor, temporary_path = tempfile.mkstemp(prefix=".admin-login-path-", dir=directory)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as path_file:
+            path_file.write(validated_path + "\n")
+            path_file.flush()
+            os.fsync(path_file.fileno())
+        os.replace(temporary_path, ADMIN_LOGIN_PATH_FILE)
+    except Exception:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+        try:
+            os.unlink(temporary_path)
+        except FileNotFoundError:
+            pass
+        raise
+    return validated_path
+
+
+admin_login_path_lock = threading.Lock()
+ADMIN_LOGIN_PATH = load_admin_login_path()
+
+
 TRUSTED_PROXY_NETWORKS = [ipaddress.ip_network(value.strip(), strict=False) for value in os.environ.get("TRUSTED_PROXY_CIDRS", "127.0.0.1/32,::1/128").split(",") if value.strip()]
 PRIVATE_NODE_API_NETWORKS = [ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10", "::1/128")]
 
@@ -1266,7 +1318,8 @@ def provision_loop():
         threading.Event().wait(5)
 
 
-def page(mode="redeem", message="", csrf_token="", results=(), error=False, enrollment_error=None, view="overview", renewal_instance=None, activation_code=""):
+def page(mode="redeem", message="", csrf_token="", results=(), error=False, enrollment_error=None, view="overview", renewal_instance=None, activation_code="", admin_login_path=None):
+    login_path = admin_login_path or ADMIN_LOGIN_PATH
     if mode != "admin":
         node_options = ()
         if mode == "redeem":
@@ -1274,7 +1327,7 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
                 node_options = redeem_node_options()
             except Exception:
                 logging.exception("Could not render current redeem node options")
-        return customer_page(mode, message, results, error, node_options, renewal_instance, activation_code)
+        return customer_page(mode, message, results, error, node_options, renewal_instance, activation_code, login_path)
 
     nodes = node_rows()
     with db_lock:
@@ -1308,7 +1361,7 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
             source_port,target_port,result_message,error_message
             from jobs where job_type='migrate'
             order by (status in ('pending','running','cleanup','needs_attention')) desc,created_at desc limit 50""").fetchall()
-    return admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error, migrations, view)
+    return admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error, migrations, view, login_path)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1358,6 +1411,26 @@ class Handler(BaseHTTPRequestHandler):
         return_to = getattr(self, "admin_return_path", "/admin")
         view = ADMIN_ROUTE_VIEWS.get(return_to, "overview")
         return self.send_page(page("admin", message, csrf_token, error=status >= 400, enrollment_error=enrollment_error, view=view), status)
+
+    def authenticate_admin(self, form):
+        supplied = form.get("password", [""])[0]
+        login_status = admin_login_status(self.client_ip(), supplied)
+        if login_status == 429:
+            return self.send_page(
+                page("login", "登录尝试过于频繁，请稍后重试"),
+                429,
+                {"Retry-After": str(LOGIN_WINDOW)},
+            )
+        if login_status == 403:
+            return self.send_page(page("login", "密码不正确"), 403)
+        token = secrets.token_urlsafe(32)
+        csrf_token = secrets.token_urlsafe(32)
+        with session_lock:
+            sessions[token] = csrf_token
+        return self.send_page("", 303, {
+            "Location": "/admin",
+            "Set-Cookie": f"cluster_session={token}; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin; Max-Age=28800",
+        })
 
     def csrf_valid(self, form):
         session = self.token_from_cookie()
@@ -1459,10 +1532,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_page(page(mode, results=results))
         if self.path == "/renew":
             return self.send_page(page("renew"))
-        admin_view = ADMIN_ROUTE_VIEWS.get(urlsplit(self.path).path)
+        request_path = urlsplit(self.path).path
+        if request_path == ADMIN_LOGIN_PATH and request_path != "/admin":
+            if self.is_admin():
+                return self.send_page("", 303, {"Location": "/admin"})
+            return self.send_page(page("login"))
+        admin_view = ADMIN_ROUTE_VIEWS.get(request_path)
         if admin_view:
             if not self.is_admin():
-                return self.send_page(page("login"))
+                if request_path == ADMIN_LOGIN_PATH:
+                    return self.send_page(page("login"))
+                return self.send_page("Not found", 404)
             token = self.token_from_cookie()
             notice = ADMIN_NOTICES.pop(token, "")
             with session_lock:
@@ -1471,6 +1551,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_page(page())
 
     def do_POST(self):
+        global ADMIN_LOGIN_PATH
         if self.path == "/api/node-heartbeat":
             supplied = self.headers.get("Authorization", "").removeprefix("Bearer ")
             try:
@@ -1549,24 +1630,40 @@ class Handler(BaseHTTPRequestHandler):
                 logging.exception("Node enrollment failed")
                 return self.send_json(503, {"error":"node enrollment could not be saved"})
         form = self.read_form()
+        request_path = urlsplit(self.path).path
         return_to = form.get("return_to", ["/admin"])[0]
         self.admin_return_path = return_to if return_to in ADMIN_ROUTE_VIEWS else "/admin"
-        if self.path == "/admin":
+        if request_path == ADMIN_LOGIN_PATH and request_path != "/admin":
+            if self.is_admin():
+                return self.send_page("", 303, {"Location": "/admin"})
+            return self.authenticate_admin(form)
+        if request_path == "/admin":
             if not self.is_admin():
-                supplied = form.get("password", [""])[0]
-                login_status = admin_login_status(self.client_ip(), supplied)
-                if login_status == 429:
-                    return self.send_page(page("login", "登录尝试过于频繁，请稍后重试"), 429, {"Retry-After": str(LOGIN_WINDOW)})
-                if login_status == 403:
-                    return self.send_page(page("login", "密码不正确"), 403)
-                token = secrets.token_urlsafe(32)
-                csrf_token = secrets.token_urlsafe(32)
-                with session_lock:
-                    sessions[token] = csrf_token
-                return self.send_page("", 303, {"Location": "/admin", "Set-Cookie": f"cluster_session={token}; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin; Max-Age=28800"})
+                if ADMIN_LOGIN_PATH != "/admin":
+                    return self.send_page("Not found", 404)
+                return self.authenticate_admin(form)
             if not self.csrf_valid(form):
                 return self.send_admin_page("安全校验失败，请刷新页面后重试", 403)
             action = form.get("action", [""])[0]
+            if action == "set_admin_login_path":
+                try:
+                    new_path = validate_admin_login_path(form.get("admin_login_path", [""])[0])
+                except ValueError as error:
+                    return self.send_admin_page(str(error), 400)
+                password_status = admin_login_status(
+                    self.client_ip(), form.get("current_password", [""])[0],
+                )
+                if password_status == 429:
+                    return self.send_admin_page("密码校验尝试过于频繁，请稍后重试", 429)
+                if password_status != 200:
+                    return self.send_admin_page("当前密码不正确", 403)
+                try:
+                    with admin_login_path_lock:
+                        ADMIN_LOGIN_PATH = save_admin_login_path(new_path)
+                except OSError:
+                    logging.exception("Could not save the administrator login path")
+                    return self.send_admin_page("登录入口保存失败，请稍后重试", 500)
+                return self.redirect_admin(f"管理员登录入口已更新：{ADMIN_LOGIN_PATH}")
             if action == "set_instance_state":
                 paused = form.get("paused", [""])[0]
                 if paused not in ("0", "1"):
@@ -1874,7 +1971,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_admin_page("安全校验失败，请刷新页面后重试", 403)
             with session_lock:
                 sessions.pop(token, None)
-            return self.send_page("", 303, {"Location": "/admin", "Set-Cookie": f"cluster_session=; Max-Age=0; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin"})
+            return self.send_page("", 303, {"Location": ADMIN_LOGIN_PATH, "Set-Cookie": f"cluster_session=; Max-Age=0; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin"})
 
         if self.path in ("/renew", "/admin/renew"):
             admin_renewal = self.path == "/admin/renew"

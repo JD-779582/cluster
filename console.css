@@ -1320,7 +1320,7 @@ th small, td small { display: block; margin-top: 4px; }
   margin-bottom: 0;
   padding: 0 4px;
 }
-.auth-header .brand { gap: 8px; color: var(--auth-ink); font-size: 16px; }
+.auth-header .brand { gap: 8px; color: var(--auth-ink); font-size: 18px; }
 .auth-header .brand-mark { width: 24px; height: 24px; flex-basis: 24px; color: #345783; }
 .auth-header .brand-mark::before { inset: 4px; }
 .auth-header .brand-mark::after { inset: 9px; }
@@ -1328,7 +1328,7 @@ th small, td small { display: block; margin-top: 4px; }
   padding-inline-start: 12px;
   border-inline-start: 1px solid #c9cdd0;
   color: #576471;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 400;
 }
 .auth-card {
@@ -1355,9 +1355,9 @@ th small, td small { display: block; margin-top: 4px; }
     linear-gradient(90deg, rgba(230, 237, 246, .045) 1px, transparent 1px);
   background-size: 24px 24px;
 }
-.auth-context-label { margin-bottom: 14px; color: #afbdd1; font-size: 11px; }
-.auth-context h2 { margin-bottom: 8px; color: #fff; font-size: 24px; font-weight: 500; }
-.auth-context > p:not(.auth-context-label) { max-width: 28ch; color: #c4ceda; font-size: 13px; }
+.auth-context-label { margin-bottom: 14px; color: #afbdd1; font-size: 13px; }
+.auth-context h2 { margin-bottom: 8px; color: #fff; font-size: 26px; font-weight: 500; }
+.auth-context > p:not(.auth-context-label) { max-width: 28ch; color: #c4ceda; font-size: 15px; }
 .auth-capabilities {
   display: grid;
   gap: 0;
@@ -1373,11 +1373,11 @@ th small, td small { display: block; margin-top: 4px; }
   min-height: 40px;
   border-bottom: 1px solid rgba(230, 237, 246, .16);
   color: #e2e8f0;
-  font-size: 12px;
+  font-size: 14px;
 }
 .auth-capabilities li span {
   color: #9db2d0;
-  font: 11px/1 "IBM Plex Mono", Consolas, monospace;
+  font: 13px/1 "IBM Plex Mono", Consolas, monospace;
 }
 .auth-form-panel {
   display: grid;
@@ -1387,18 +1387,18 @@ th small, td small { display: block; margin-top: 4px; }
   padding: 40px 48px;
 }
 .auth-heading { display: grid; gap: 6px; }
-.auth-heading .eyebrow { color: #49658b; font-size: 11px; }
-.auth-heading h1 { color: var(--auth-ink); font-size: 26px; font-weight: 500; }
-.auth-heading .helper { margin-top: 1px; color: #5d6872; font-size: 12px; }
-.auth-form-panel .notice { margin: -4px 0 0; padding: 9px 11px; font-size: 12px; }
+.auth-heading .eyebrow { color: #49658b; font-size: 13px; }
+.auth-heading h1 { color: var(--auth-ink); font-size: 28px; font-weight: 500; }
+.auth-heading .helper { margin-top: 1px; color: #5d6872; font-size: 14px; }
+.auth-form-panel .notice { margin: -4px 0 0; padding: 9px 11px; font-size: 14px; }
 .auth-form-panel .form-stack { display: grid; gap: 16px; margin: 0; }
-.auth-form-panel label { gap: 7px; color: #3f4d5c; font-size: 12px; }
+.auth-form-panel label { gap: 7px; color: #3f4d5c; font-size: 14px; }
 .auth-form-panel input {
   min-height: 42px;
   border-color: #c9cfd5;
   border-radius: 4px;
   background: #fff;
-  font-size: 14px;
+  font-size: 16px;
 }
 .auth-form-panel .form-stack button {
   width: 100%;
@@ -1408,25 +1408,25 @@ th small, td small { display: block; margin-top: 4px; }
   background: #294c7c;
   border-color: #294c7c;
   border-radius: 4px;
-  font-size: 13px;
+  font-size: 15px;
 }
 .auth-form-panel .form-stack button:hover { background: #203e67; border-color: #203e67; }
 .auth-back {
   justify-self: start;
   color: #4f5e6d;
-  font-size: 11px;
+  font-size: 13px;
   text-decoration: none;
 }
 .auth-back:hover { color: #294c7c; text-decoration: underline; }
-.auth-footnote { padding-inline-start: 4px; color: #68737d; font-size: 10px; }
+.auth-footnote { padding-inline-start: 4px; color: #68737d; font-size: 12px; }
 
 @media (max-width: 640px) {
   .auth-shell { width: min(100% - 24px, 440px); padding: 24px 0; gap: 12px; }
   .auth-card { grid-template-columns: minmax(0, 1fr); }
   .auth-context { min-height: auto; padding: 20px; }
   .auth-context-label { margin-bottom: 8px; }
-  .auth-context h2 { margin-bottom: 4px; font-size: 19px; }
-  .auth-context > p:not(.auth-context-label) { font-size: 12px; }
+  .auth-context h2 { margin-bottom: 4px; font-size: 21px; }
+  .auth-context > p:not(.auth-context-label) { font-size: 14px; }
   .auth-capabilities { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 16px; border-top: 0; }
   .auth-capabilities li {
     align-items: flex-start;
@@ -1436,11 +1436,15 @@ th small, td small { display: block; margin-top: 4px; }
     padding: 8px 6px;
     border-top: 1px solid rgba(230, 237, 246, .16);
     border-bottom: 0;
-    font-size: 10px;
+    font-size: 12px;
   }
   .auth-form-panel { gap: 16px; padding: 22px 20px; }
-  .auth-heading h1 { font-size: 23px; }
+  .auth-heading h1 { font-size: 25px; }
 }
+
+.console .admin-entry-form { display: grid; gap: 14px; }
+.console .admin-entry-form h2 { margin-bottom: 4px; font-size: 17px; }
+.console .admin-entry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 /* Customer open/renew flows follow the supplied card-and-step reference. */
 .customer-app-shell {
@@ -1958,7 +1962,8 @@ th small, td small { display: block; margin-top: 4px; }
   .console .filters { grid-template-columns: minmax(0, 1fr); }
   .console .form-grid,
   .console .renewal-grid,
-  .console .password-grid { grid-template-columns: minmax(0, 1fr); }
+  .console .password-grid,
+  .console .admin-entry-grid { grid-template-columns: minmax(0, 1fr); }
   .console .page-heading { flex-wrap: wrap; }
   .console .page-heading .button { margin-inline-start: auto; }
   .console .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
