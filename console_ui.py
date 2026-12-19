@@ -535,7 +535,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
 
     nodes_table = table(
         "雷达节点",
-        ("节点", "状态", "实例 / 容量", "CPU", "内存", "磁盘", "客户连接地址", "控制 API", "优先级（小的优先）", "带宽上限", "调度状态", "操作"),
+        ("节点", "状态", "实例 / 容量", "CPU", "内存", "磁盘", "客户连接地址", "控制 API", "优先级", "带宽上限", "调度状态", "操作"),
         node_rows,
         "尚未接入雷达节点",
         "node-management-table",
