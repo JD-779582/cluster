@@ -88,6 +88,8 @@ class FakeDatabase:
         self.host_update = None
         self.state_updates = []
         self.node_bandwidth_update = None
+        self.node_priority_update = None
+        self.node_priority_value = 1
         self.licenses = {}
         self.license_ids = {}
         self.active_instances = {}
@@ -188,6 +190,10 @@ class FakeDatabase:
             return FakeResult()
         if query.startswith("update nodes set bandwidth_mbps"):
             self.node_bandwidth_update = params
+            return FakeResult(rowcount=1)
+        if query.startswith("update nodes set priority="):
+            self.node_priority_update = params
+            self.node_priority_value = params[0]
             return FakeResult(rowcount=1)
         if query.startswith("update instances set public_host=") and "where node_id" in query:
             self.state_updates.append((query, params))
@@ -732,6 +738,7 @@ class ControllerApiTests(unittest.TestCase):
         self.assertEqual(options[0]["active_instances"], 1)
         self.assertEqual(options[0]["capacity"], 5)
         self.assertEqual(options[0]["bandwidth_mbps"], 100)
+        self.assertEqual(options[0]["priority"], 1)
         self.assertEqual(options[0]["memory_usage"], 25.0)
         self.assertEqual(options[0]["upload_bytes_per_second"], 2048.0)
         self.assertEqual(options[0]["download_bytes_per_second"], 4096.0)
@@ -768,6 +775,10 @@ class ControllerApiTests(unittest.TestCase):
         statements = self.initial_database.statements
         self.assertTrue(any(
             "alter table nodes add column if not exists bandwidth_mbps integer not null default 100" in query.lower()
+            for query in statements
+        ))
+        self.assertTrue(any(
+            "alter table nodes add column if not exists priority integer not null default 1" in query.lower()
             for query in statements
         ))
         self.assertTrue(any(
@@ -847,6 +858,20 @@ class ControllerApiTests(unittest.TestCase):
                 app.choose_node("203.0.113.20", "node-full")
             with self.assertRaises(app.SelectedNodeUnavailable):
                 app.choose_node("203.0.113.20", "stale-node")
+
+    def test_automatic_selection_uses_lowest_priority_before_load(self):
+        app = self.controller
+        candidates = [
+            {"id": "low-priority", "priority": 2, "capacity": 100},
+            {"id": "high-priority", "priority": 1, "capacity": 100},
+        ]
+        counts = {"low-priority": 0, "high-priority": 90}
+        with unittest.mock.patch.object(app, "schedulable_node_candidates", return_value=(candidates, counts, True)):
+            selected = app.choose_node()
+            manually_selected = app.choose_node(requested_node_id="low-priority")
+
+        self.assertEqual(selected["id"], "high-priority")
+        self.assertEqual(manually_selected["id"], "low-priority")
 
     def test_unavailable_selected_node_does_not_consume_license(self):
         app = self.controller
@@ -999,6 +1024,29 @@ class ControllerApiTests(unittest.TestCase):
             "csrf_token": "bandwidth-csrf",
         })
         invalid.token_from_cookie = lambda: "bandwidth-session"
+        app.Handler.do_POST(invalid)
+        self.assertEqual(invalid.response[0], 400)
+
+    def test_admin_can_set_node_priority(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.sessions["priority-session"] = "priority-csrf"
+        request = self.make_admin_form({
+            "action": "set_node_priority", "node_id": "node-a", "priority": "3",
+            "csrf_token": "priority-csrf",
+        })
+        request.token_from_cookie = lambda: "priority-session"
+
+        app.Handler.do_POST(request)
+
+        self.assertEqual(app.db.node_priority_update, (3, "node-a"))
+        self.assertIn("数值越小越优先", request.redirected)
+
+        invalid = self.make_admin_form({
+            "action": "set_node_priority", "node_id": "node-a", "priority": "0",
+            "csrf_token": "priority-csrf",
+        })
+        invalid.token_from_cookie = lambda: "priority-session"
         app.Handler.do_POST(invalid)
         self.assertEqual(invalid.response[0], 400)
 

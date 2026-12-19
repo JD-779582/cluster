@@ -129,20 +129,25 @@ def node_recommendation_load(node):
     return percentage if percentage is not None else math.inf
 
 
+def node_priority(node):
+    try:
+        priority = int(node.get("priority", 1))
+    except (TypeError, ValueError):
+        return 1
+    return priority if priority > 0 else 1
+
+
 def redeem_node_picker(nodes):
     ordered_nodes = sorted(
         nodes,
-        key=node_recommendation_load,
+        key=lambda node: (node_priority(node), node_recommendation_load(node)),
     )
-    recommended_id = next(
-        (node["id"] for node in ordered_nodes
-         if node_recommendation_load(node) < 80 and not node.get("bandwidth_overloaded")),
-        None,
-    )
+    recommended_id = ordered_nodes[0]["id"] if ordered_nodes else None
     options = []
     for position, node in enumerate(ordered_nodes):
         node_id = escape(str(node["id"]), quote=True)
         name = escape(customer_node_name(node.get("name"), position))
+        priority = node_priority(node)
         percentage = bandwidth_percent(node)
         percent_label = "采样中" if percentage is None else f"{percentage:.1f}%"
         percent_width = 0 if percentage is None else min(100, percentage)
@@ -154,7 +159,7 @@ def redeem_node_picker(nodes):
             percent_label = "100%+"
         recommendation = '<span class="node-badge recommended">推荐</span>' if node["id"] == recommended_id else ""
         percent_data = "" if percentage is None else f"{percentage:.1f}"
-        options.append(f"""<label class="node-option" data-node-id="{node_id}" data-bandwidth-percent="{percent_data}" data-bandwidth-overloaded="{str(overloaded).lower()}" data-bandwidth-limit="{escape(capacity_label, quote=True)}" data-load-state="{state_class}" data-load-label="{state_label}">
+        options.append(f"""<label class="node-option" data-node-id="{node_id}" data-node-priority="{priority}" data-bandwidth-percent="{percent_data}" data-bandwidth-overloaded="{str(overloaded).lower()}" data-bandwidth-limit="{escape(capacity_label, quote=True)}" data-load-state="{state_class}" data-load-label="{state_label}">
           <input type="radio" name="node_id" value="{node_id}">
           <span class="node-option-content">
           <span class="node-card-header"><strong>{name}</strong><span class="node-badges">{recommendation}<span class="node-badge {state_class}">{state_label}</span></span></span>
@@ -166,7 +171,7 @@ def redeem_node_picker(nodes):
     return f"""<section class="node-picker" role="group" aria-labelledby="redeem-node-heading">
       <header class="flow-heading">
         <span class="flow-step">步骤 1</span>
-        <div><h2 class="node-picker-title" id="redeem-node-heading">选择雷达节点</h2><p class="helper">可以自动选择，也可以手动选择节点</p></div>
+        <div><h2 class="node-picker-title" id="redeem-node-heading">选择雷达节点</h2><p class="helper">自动模式优先选择数字较小的节点，同级按访问网段和负载分配</p></div>
         <span class="node-count-inline"><strong id="redeem-node-count">{len(nodes)}</strong><span>个可选节点</span></span>
         <button type="button" class="secondary node-refresh" id="refresh-redeem-nodes">刷新资源</button>
       </header>
@@ -393,6 +398,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         node_id = escape(node["id"], quote=True)
         node_name = escape(node["name"])
         api_url = escape(node["api_url"])
+        priority = node_priority(node)
         loopback_api_hint = (
             '<small class="node-api-warning">回环地址指向中央面板自身</small>'
             if not node.get("api_ok") and any(value in node["api_url"].lower() for value in ("127.0.0.1", "localhost", "[::1]"))
@@ -410,9 +416,13 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
           <td class="mono" data-label="磁盘">{disk:.1f}%</td>
           <td data-label="客户连接地址"><form class="inline-control node-host-form" method="post" action="/admin">{csrf}
             <input type="hidden" name="action" value="set_node_host"><input type="hidden" name="node_id" value="{node_id}">
-            <input class="mono" name="public_host" aria-label="{node_name} 客户连接地址" value="{host}" maxlength="253" required><button class="secondary">保存</button>
+            <input class="mono" name="public_host" aria-label="{node_name} 客户连接地址" title="{host}" value="{host}" maxlength="253" required><button class="secondary">保存</button>
           </form></td>
           <td data-label="控制 API"><span class="mono node-api-cell node-api-address">{api_url}</span>{loopback_api_hint}</td>
+          <td data-label="优先级"><form class="inline-control node-priority-form" method="post" action="/admin">{csrf}
+            <input type="hidden" name="action" value="set_node_priority"><input type="hidden" name="node_id" value="{node_id}">
+            <input class="mono priority-input" type="number" name="priority" min="1" max="9999" value="{priority}" aria-label="{node_name} 节点优先级" required><button class="secondary">保存</button>
+          </form></td>
           <td data-label="带宽上限"><form class="inline-control node-bandwidth-form" method="post" action="/admin">{csrf}
             <input type="hidden" name="action" value="set_node_bandwidth"><input type="hidden" name="node_id" value="{node_id}">
             <input class="mono bandwidth-input" type="number" name="bandwidth_mbps" min="1" max="100000" value="{int(node.get('bandwidth_mbps', 100))}" aria-label="{node_name} 带宽上限 Mbps" required><span>Mbps</span><button class="secondary">保存</button>
@@ -525,7 +535,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
 
     nodes_table = table(
         "雷达节点",
-        ("节点", "状态", "实例 / 容量", "CPU", "内存", "磁盘", "客户连接地址", "控制 API", "带宽上限", "调度状态", "操作"),
+        ("节点", "状态", "实例 / 容量", "CPU", "内存", "磁盘", "客户连接地址", "控制 API", "优先级（小的优先）", "带宽上限", "调度状态", "操作"),
         node_rows,
         "尚未接入雷达节点",
         "node-management-table",
@@ -570,7 +580,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
       """
 
     nodes_content = f"""
-      <div class="page-heading"><div><p class="eyebrow">基础设施</p><h1>雷达节点</h1><p class="page-description">节点运行状态、连接地址与资源上限</p></div><a class="button" href="/admin/enroll">接入节点</a></div>
+      <div class="page-heading"><div><p class="eyebrow">基础设施</p><h1>雷达节点</h1><p class="page-description">节点运行状态、连接地址、资源上限与调度优先级。数值越小，自动调度顺序越靠前</p></div><a class="button" href="/admin/enroll">接入节点</a></div>
       {notice(message, error)}
       {nodes_table}"""
 
@@ -1080,6 +1090,10 @@ if (redeemNodeList) {
     return Number.isFinite(value) ? Math.max(0, value) : null;
   };
   const nodeRecommendationLoad = node => nodePercentage(node) ?? Infinity;
+  const nodePriority = node => {
+    const priority = Number(node.priority);
+    return Number.isInteger(priority) && priority > 0 ? priority : 1;
+  };
   const nodeStatus = percentage => percentage == null
     ? ['采样中', 'pending']
     : percentage >= 80 ? ['繁忙', 'busy']
@@ -1116,6 +1130,7 @@ if (redeemNodeList) {
     const bandwidthLimit = value.bandwidth_mbps == null ? '—' : Number(value.bandwidth_mbps) + ' Mbps';
     if (value.id) {
       option.dataset.nodeId = value.id;
+      option.dataset.nodePriority = String(nodePriority(value));
       option.dataset.bandwidthPercent = percentage == null ? '' : percentage.toFixed(1);
       option.dataset.bandwidthOverloaded = String(overloaded);
       option.dataset.bandwidthLimit = bandwidthLimit;
@@ -1182,8 +1197,9 @@ if (redeemNodeList) {
       if (!response.ok) throw new Error('Node availability unavailable');
       const data = await response.json();
       const nodes = Array.isArray(data.nodes) ? data.nodes : [];
-      nodes.sort((left, right) => nodeRecommendationLoad(left) - nodeRecommendationLoad(right));
-      const recommendedId = nodes.find(node => nodeRecommendationLoad(node) < 80 && !node.bandwidth_overloaded)?.id;
+      nodes.sort((left, right) => nodePriority(left) - nodePriority(right)
+        || nodeRecommendationLoad(left) - nodeRecommendationLoad(right));
+      const recommendedId = nodes[0]?.id;
       const selectedId = redeemNodeList.querySelector('input[name="node_id"]:checked')?.value || '';
       const selectedNodeExists = nodes.some(node => node.id === selectedId);
       const keepSelection = !selectedId || selectedNodeExists ? selectedId : '';

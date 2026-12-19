@@ -95,7 +95,7 @@ with db.cursor() as cursor:
 create table if not exists nodes (
   id text primary key, name text not null, api_url text not null,
   token_hash text not null, public_ip text not null, public_host text not null default '', enabled integer not null default 1,
-  capacity integer not null default 100, bandwidth_mbps integer not null default 100, port_min integer not null default 9000,
+  capacity integer not null default 100, bandwidth_mbps integer not null default 100, priority integer not null default 1, port_min integer not null default 9000,
   port_max integer not null default 25000, last_seen text, active_instances integer not null default 0,
   client_cidrs jsonb not null default '[]'::jsonb, api_ok boolean not null default false,
   state text not null default 'online', cpu_usage numeric not null default 0, memory_usage numeric not null default 0, disk_usage numeric not null default 0,
@@ -104,6 +104,7 @@ create table if not exists nodes (
 """)
     cursor.execute("alter table nodes add column if not exists active_instances integer not null default 0")
     cursor.execute("alter table nodes add column if not exists bandwidth_mbps integer not null default 100")
+    cursor.execute("alter table nodes add column if not exists priority integer not null default 1")
     cursor.execute("alter table nodes add column if not exists public_host text not null default ''")
     cursor.execute("alter table nodes add column if not exists client_cidrs jsonb not null default '[]'::jsonb")
     cursor.execute("alter table nodes add column if not exists api_ok boolean not null default false")
@@ -353,8 +354,8 @@ def node_request(node, method, path, body=None):
 
 def node_rows():
     with db_lock:
-        rows = db.execute("select id,name,api_url,token_hash,public_ip,public_host,enabled,capacity,bandwidth_mbps,port_min,port_max,last_seen,active_instances,client_cidrs,api_ok,api_checked_at,state,cpu_usage,memory_usage,disk_usage from nodes").fetchall()
-    return [dict(zip(("id", "name", "api_url", "token_hash", "public_ip", "public_host", "enabled", "capacity", "bandwidth_mbps", "port_min", "port_max", "last_seen", "active_instances", "client_cidrs", "api_ok", "api_checked_at", "state", "cpu_usage", "memory_usage", "disk_usage"), row)) for row in rows]
+        rows = db.execute("select id,name,api_url,token_hash,public_ip,public_host,enabled,capacity,bandwidth_mbps,priority,port_min,port_max,last_seen,active_instances,client_cidrs,api_ok,api_checked_at,state,cpu_usage,memory_usage,disk_usage from nodes").fetchall()
+    return [dict(zip(("id", "name", "api_url", "token_hash", "public_ip", "public_host", "enabled", "capacity", "bandwidth_mbps", "priority", "port_min", "port_max", "last_seen", "active_instances", "client_cidrs", "api_ok", "api_checked_at", "state", "cpu_usage", "memory_usage", "disk_usage"), row)) for row in rows]
 
 
 def delete_node(node_id):
@@ -613,6 +614,7 @@ def redeem_node_options():
         options.append({
             "id": node["id"],
             "name": node["name"],
+            "priority": int(node.get("priority", 1)),
             "active_instances": counts[node["id"]],
             "capacity": node["capacity"],
             "bandwidth_mbps": node["bandwidth_mbps"],
@@ -639,7 +641,11 @@ def choose_node(client_ip=None, requested_node_id=None):
         if selected is None:
             raise SelectedNodeUnavailable("所选节点暂不可用或容量已满")
         return selected
-    return select_node(candidates, counts, client_ip)
+    highest_priority = min(int(node.get("priority", 1)) for node in candidates)
+    priority_candidates = [
+        node for node in candidates if int(node.get("priority", 1)) == highest_priority
+    ]
+    return select_node(priority_candidates, counts, client_ip)
 
 
 def instance_has_migration(instance_id, preparing_only=False):
@@ -1647,6 +1653,19 @@ class Handler(BaseHTTPRequestHandler):
                 if not updated.rowcount:
                     return self.send_admin_page("未找到该节点", 404)
                 return self.redirect_admin(f"节点 {node_id} 带宽上限已设置为 {bandwidth_mbps} Mbps")
+            if action == "set_node_priority":
+                node_id = form.get("node_id", [""])[0]
+                try:
+                    priority = int(form.get("priority", [""])[0])
+                except ValueError:
+                    return self.send_admin_page("优先级须填写 1 到 9999 之间的整数", 400)
+                if not 1 <= priority <= 9999:
+                    return self.send_admin_page("优先级须填写 1 到 9999 之间的整数", 400)
+                with db_lock:
+                    updated = db.execute("update nodes set priority=%s where id=%s", (priority, node_id))
+                if not updated.rowcount:
+                    return self.send_admin_page("未找到该节点", 404)
+                return self.redirect_admin(f"节点 {node_id} 的优先级已设为 {priority}，数值越小越优先")
             if action == "set_node_host":
                 node_id = form.get("node_id", [""])[0]
                 try:

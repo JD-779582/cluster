@@ -890,27 +890,29 @@ th small, td small { display: block; margin-top: 4px; }
 .console .node-management-table th,
 .console .node-management-table td { padding: 7px 6px; overflow-wrap: anywhere; white-space: normal; }
 .console .node-management-table th:nth-child(1),
-.console .node-management-table td:nth-child(1) { width: 9%; }
+.console .node-management-table td:nth-child(1) { width: 7%; }
 .console .node-management-table th:nth-child(2),
-.console .node-management-table td:nth-child(2) { width: 7%; }
+.console .node-management-table td:nth-child(2) { width: 5%; }
 .console .node-management-table th:nth-child(3),
-.console .node-management-table td:nth-child(3) { width: 7%; }
+.console .node-management-table td:nth-child(3) { width: 6%; }
 .console .node-management-table th:nth-child(4),
 .console .node-management-table td:nth-child(4),
 .console .node-management-table th:nth-child(5),
 .console .node-management-table td:nth-child(5),
 .console .node-management-table th:nth-child(6),
-.console .node-management-table td:nth-child(6) { width: 4.5%; }
+.console .node-management-table td:nth-child(6) { width: 3%; }
 .console .node-management-table th:nth-child(7),
-.console .node-management-table td:nth-child(7) { width: 12%; }
+.console .node-management-table td:nth-child(7) { width: 22%; }
 .console .node-management-table th:nth-child(8),
-.console .node-management-table td:nth-child(8) { width: 20%; }
+.console .node-management-table td:nth-child(8) { width: 17%; }
 .console .node-management-table th:nth-child(9),
-.console .node-management-table td:nth-child(9) { width: 12.5%; }
+.console .node-management-table td:nth-child(9) { width: 5%; }
 .console .node-management-table th:nth-child(10),
-.console .node-management-table td:nth-child(10) { width: 12%; }
+.console .node-management-table td:nth-child(10) { width: 9%; }
 .console .node-management-table th:nth-child(11),
-.console .node-management-table td:nth-child(11) { width: 7%; }
+.console .node-management-table td:nth-child(11) { width: 11%; }
+.console .node-management-table th:nth-child(12),
+.console .node-management-table td:nth-child(12) { width: 9%; }
 .console .node-table-name { color: var(--ink); font-size: 12px; font-weight: 500; }
 .console .node-management-table th[scope="row"] small,
 .console .overview-node-table th[scope="row"] small { margin-top: 3px; font-size: 10px; }
@@ -921,7 +923,8 @@ th small, td small { display: block; margin-top: 4px; }
 .console .inline-control input,
 .console .inline-control select { min-height: 28px; padding: 3px 6px; font-size: 11px; }
 .console .node-management-table .inline-control input[name="public_host"] { width: 1px; min-width: 0; flex: 1 1 auto; }
-.console .node-management-table .node-host-form input[name="public_host"] { flex: 0 1 160px; }
+.console .node-management-table .node-host-form input[name="public_host"] { flex: 0 1 260px; }
+.console .node-management-table .node-priority-form input[name="priority"] { width: 1px; min-width: 0; flex: 1 1 auto; }
 .console .node-management-table .node-state-form select { flex: 0 1 145px; }
 .console .node-api-warning { color: var(--bad); font-size: 10px; }
 .console .node-delete-button { min-height: 30px; padding: 4px 7px; font-size: 11px; white-space: nowrap; }

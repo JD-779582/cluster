@@ -20,6 +20,7 @@ class CustomerPageTests(unittest.TestCase):
                 "capacity": 20,
                 "upload_bytes_per_second": 1024,
                 "download_bytes_per_second": None,
+                "priority": 2,
             }, {
                 "id": "node-b",
                 "name": "tokyo.node.example.test",
@@ -31,6 +32,7 @@ class CustomerPageTests(unittest.TestCase):
                 "memory_usage": 21.0,
                 "upload_bytes_per_second": 100000,
                 "download_bytes_per_second": 200000,
+                "priority": 1,
             }],
         )
 
@@ -52,6 +54,10 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("采样中", page)
         self.assertIn("带宽信息每 30 秒刷新", page)
         self.assertIn("setTimeout(refreshRedeemNodes, 30000)", page)
+        self.assertIn("自动模式优先选择数字较小的节点", page)
+        self.assertIn('data-node-priority="1"', page)
+        self.assertIn('data-node-priority="2"', page)
+        self.assertLess(page.index('data-node-id="node-b"'), page.index('data-node-id="node&quot;1"'))
 
     def test_redeem_page_keeps_card_lookup_available_without_nodes(self):
         page = customer_page("redeem", "", (), False)
@@ -96,6 +102,8 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("客户连接地址", page)
         self.assertIn('name="public_host"', page)
         self.assertIn('name="bandwidth_mbps"', page)
+        self.assertIn('name="priority"', page)
+        self.assertIn('data-label="优先级"', page)
         self.assertIn('class="mono node-api-cell node-api-address">https://control.internal</span>', page)
         self.assertNotIn('class="inline-control node-api-form"', page)
         self.assertNotIn("验证并保存", page)
@@ -104,6 +112,7 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("18.5%", page)
         self.assertIn('class="state good"', page)
         self.assertIn('class="inline-control node-host-form"', page)
+        self.assertIn('title="radar.example.test" value="radar.example.test"', page)
         self.assertIn('class="inline-control node-bandwidth-form"', page)
         self.assertIn('class="inline-control node-state-form"', page)
         self.assertIn('name="action" value="delete_node"', page)
@@ -115,12 +124,13 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("table-layout: fixed;", page)
         self.assertIn(".console .node-management-table .inline-control { display: flex;", page)
         self.assertIn(".console .node-management-table .inline-control button { flex: 0 0 auto; white-space: nowrap; }", page)
-        self.assertIn(".console .node-management-table td:nth-child(7) { width: 12%; }", page)
-        self.assertIn(".console .node-management-table td:nth-child(8) { width: 20%; }", page)
-        self.assertIn(".console .node-management-table td:nth-child(9) { width: 12.5%; }", page)
-        self.assertIn(".console .node-management-table td:nth-child(10) { width: 12%; }", page)
-        self.assertIn(".console .node-management-table td:nth-child(11) { width: 7%; }", page)
-        self.assertIn(".console .node-management-table .node-host-form input[name=\"public_host\"] { flex: 0 1 160px; }", page)
+        self.assertIn(".console .node-management-table td:nth-child(7) { width: 22%; }", page)
+        self.assertIn(".console .node-management-table td:nth-child(8) { width: 17%; }", page)
+        self.assertIn(".console .node-management-table td:nth-child(9) { width: 5%; }", page)
+        self.assertIn(".console .node-management-table td:nth-child(10) { width: 9%; }", page)
+        self.assertIn(".console .node-management-table td:nth-child(11) { width: 11%; }", page)
+        self.assertIn(".console .node-management-table td:nth-child(12) { width: 9%; }", page)
+        self.assertIn(".console .node-management-table .node-host-form input[name=\"public_host\"] { flex: 0 1 260px; }", page)
         self.assertIn(".console .node-management-table .node-state-form select { flex: 0 1 145px; }", page)
         self.assertIn(".console .node-management-table .inline-control .bandwidth-input { width: 76px; min-width: 0; flex: 0 0 76px; }", page)
         self.assertIn("@media (max-width: 1350px)", page)
