@@ -189,6 +189,45 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn(".workspace { min-width: 0; }", page)
         self.assertIn(".workspace-body { width: min(100%, 1520px); min-width: 0;", page)
 
+    def test_custom_admin_entry_prefixes_all_admin_pages_and_actions(self):
+        page = admin_page(
+            nodes=[],
+            node_counts={},
+            licenses=[],
+            license_counts={"used": 0, "new": 0},
+            is_healthy=lambda node: True,
+            csrf_token="csrf-value",
+            message="",
+            error=False,
+            view="overview",
+            admin_login_path="/Yunsea",
+        )
+
+        for route in (
+            "/Yunsea", "/Yunsea/nodes", "/Yunsea/enroll", "/Yunsea/cards",
+            "/Yunsea/licenses", "/Yunsea/renewal-cards", "/Yunsea/migrations",
+            "/Yunsea/renew", "/Yunsea/security", "/Yunsea/traffic", "/Yunsea/logout",
+        ):
+            self.assertIn(route, page)
+        self.assertNotIn('href="/admin/nodes"', page)
+        self.assertNotIn('href="/admin/licenses"', page)
+        self.assertNotIn("fetch('/admin/traffic'", page)
+        self.assertIn('action="/Yunsea/logout"', page)
+
+        nodes_page = admin_page(
+            nodes=[], node_counts={}, licenses=[], license_counts={"used": 0, "new": 0},
+            is_healthy=lambda node: True, csrf_token="csrf-value", message="", error=False,
+            view="nodes", admin_login_path="/Yunsea",
+        )
+        self.assertIn("name='return_to' value='/Yunsea/nodes'", nodes_page)
+        self.assertIn('href="/Yunsea/enroll"', nodes_page)
+        cards_page = admin_page(
+            nodes=[], node_counts={}, licenses=[], license_counts={"used": 0, "new": 0},
+            is_healthy=lambda node: True, csrf_token="csrf-value", message="", error=False,
+            view="cards", admin_login_path="/Yunsea",
+        )
+        self.assertIn("action='/Yunsea'", cards_page)
+
     def test_card_generation_page_groups_purpose_and_shows_live_format_preview(self):
         page = admin_page(
             nodes=[], node_counts={}, licenses=[], license_counts={},

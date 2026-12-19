@@ -316,17 +316,27 @@ def renewal_fields(instance=None, activation_code=""):
       </section>"""
 
 
-ADMIN_PAGE_PATHS = {
-    "overview": "/admin",
-    "nodes": "/admin/nodes",
-    "enroll": "/admin/enroll",
-    "cards": "/admin/cards",
-    "licenses": "/admin/licenses",
-    "renewal-cards": "/admin/renewal-cards",
-    "migrations": "/admin/migrations",
-    "renewal": "/admin/renew",
-    "security": "/admin/security",
+ADMIN_PAGE_SUFFIXES = {
+    "overview": "",
+    "nodes": "/nodes",
+    "enroll": "/enroll",
+    "cards": "/cards",
+    "licenses": "/licenses",
+    "renewal-cards": "/renewal-cards",
+    "migrations": "/migrations",
+    "renewal": "/renew",
+    "security": "/security",
 }
+
+
+def admin_page_paths(admin_login_path="/admin"):
+    return {
+        view: admin_login_path.rstrip("/") + suffix
+        for view, suffix in ADMIN_PAGE_SUFFIXES.items()
+    }
+
+
+ADMIN_PAGE_PATHS = admin_page_paths()
 
 
 def table(title, headings, rows, empty, table_class="", table_id=""):
@@ -342,8 +352,7 @@ def table(title, headings, rows, empty, table_class="", table_id=""):
 def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error=None, migrations=(), view="overview", admin_login_path="/admin"):
     if view not in ADMIN_PAGE_PATHS:
         view = "overview"
-    page_routes = dict(ADMIN_PAGE_PATHS)
-    page_routes["overview"] = admin_login_path
+    page_routes = admin_page_paths(admin_login_path)
     admin_home_path = escape(admin_login_path, quote=True)
     return_path = page_routes[view]
     csrf = (
@@ -446,7 +455,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
           <td class="mono" data-label="CPU">{cpu:.1f}%</td>
           <td class="mono" data-label="内存">{memory:.1f}%</td>
           <td class="mono" data-label="磁盘">{disk:.1f}%</td>
-          <td><a class="table-link" href="/admin/nodes">管理节点</a></td>
+          <td><a class="table-link" href="{page_routes['nodes']}">管理节点</a></td>
         </tr>""")
 
     activation_rows = []
@@ -575,15 +584,15 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         <article class="admin-kpi"><span>未使用卡密</span><strong class="mono">{license_counts.get('new', 0)}</strong></article>
       </section>
       <section class="panel data-section">
-        <div class="table-toolbar"><div><h2>雷达节点</h2><span class="helper">{len(nodes)} 个节点</span></div><div class="toolbar-actions"><a class="secondary button" href="/admin/nodes">查看节点</a><a class="button" href="/admin/cards">生成卡密</a></div></div>
+        <div class="table-toolbar"><div><h2>雷达节点</h2><span class="helper">{len(nodes)} 个节点</span></div><div class="toolbar-actions"><a class="secondary button" href="{page_routes['nodes']}">查看节点</a><a class="button" href="{page_routes['cards']}">生成卡密</a></div></div>
         {overview_nodes_table}
       </section>
-      <div class="overview-footer"><span class="state {'good' if online == len(nodes) and nodes else 'warn' if online else 'bad'}">{f'{online} 个节点在线' if online else '当前无在线节点'}</span><a href="/admin/enroll">接入节点</a>
+      <div class="overview-footer"><span class="state {'good' if online == len(nodes) and nodes else 'warn' if online else 'bad'}">{f'{online} 个节点在线' if online else '当前无在线节点'}</span><a href="{page_routes['enroll']}">接入节点</a>
       </div>
       """
 
     nodes_content = f"""
-      <div class="page-heading"><div><p class="eyebrow">基础设施</p><h1>雷达节点</h1><p class="page-description">节点运行状态、连接地址、资源上限与调度优先级。数值越小，自动调度顺序越靠前</p></div><a class="button" href="/admin/enroll">接入节点</a></div>
+      <div class="page-heading"><div><p class="eyebrow">基础设施</p><h1>雷达节点</h1><p class="page-description">节点运行状态、连接地址、资源上限与调度优先级。数值越小，自动调度顺序越靠前</p></div><a class="button" href="{page_routes['enroll']}">接入节点</a></div>
       {notice(message, error)}
       {nodes_table}"""
 
@@ -671,14 +680,14 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
       {license_list_content('续费卡密', renewal_count, renewal_table)}"""
 
     migrations_content = f"""
-      <div class="page-heading"><div><p class="eyebrow">实例调度</p><h1>迁移任务</h1><p class="page-description">节点切换与容器清理任务</p></div><a class="secondary button" href="/admin/migrations">刷新任务</a></div>
+      <div class="page-heading"><div><p class="eyebrow">实例调度</p><h1>迁移任务</h1><p class="page-description">节点切换与容器清理任务</p></div><a class="secondary button" href="{page_routes['migrations']}">刷新任务</a></div>
       {notice(message, error)}
       {migrations_table}"""
 
     renewal_content = f"""
       <div class="page-heading"><div><p class="eyebrow">实例管理</p><h1>续期实例</h1><p class="page-description">按卡密 ID 延长实例服务时间</p></div></div>
       {notice(message, error)}
-      <form class="panel renewal-form" method='post' action='/admin/renew'>{csrf}
+      <form class="panel renewal-form" method='post' action='{page_routes['renewal']}'>{csrf}
         <div class="form-grid renewal-grid">
           <label>开通卡密 ID<input name="license_id" autocomplete="off" required></label>
           <label>续期天数<input name="days" type="number" min="1" max="3650" value="30" required></label>
@@ -764,7 +773,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         "cards": "卡密管理", "licenses": "卡密管理", "renewal-cards": "卡密管理",
         "migrations": "实例运营", "renewal": "实例运营", "security": "系统",
     }
-    return document("集群控制台", f"""
+    rendered_page = document("集群控制台", f"""
     <div class="console">
       <aside class="sidebar">
         <a class="brand brand-link" href="{admin_home_path}"><span class="brand-mark" aria-hidden="true"></span><span>云汐雷达 Yunsea</span></a>
@@ -785,7 +794,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
             </button>
             <div class="profile-dropdown" id="profile-dropdown">
               <p class="profile-dropdown-label">管理员账户</p>
-              <a href="/admin/security">账户安全</a>
+              <a href="{page_routes['security']}">账户安全</a>
               <form method="post" action="/admin/logout">{csrf}<button class="profile-logout" type="submit">退出登录</button></form>
             </div>
           </div>
@@ -797,6 +806,19 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         </main>
       </div>
     </div>""")
+    for route_view, route_path in page_routes.items():
+        rendered_page = rendered_page.replace(
+            f'href="{ADMIN_PAGE_PATHS[route_view]}"',
+            f'href="{escape(route_path, quote=True)}"',
+        )
+    rendered_page = rendered_page.replace("action='/admin/renew'", f"action='{page_routes['renewal']}'")
+    rendered_page = rendered_page.replace('action="/admin/renew"', f'action="{escape(page_routes["renewal"], quote=True)}"')
+    rendered_page = rendered_page.replace("action='/admin/logout'", f"action='{page_routes['overview']}/logout'")
+    rendered_page = rendered_page.replace('action="/admin/logout"', f'action="{escape(page_routes["overview"] + "/logout", quote=True)}"')
+    rendered_page = rendered_page.replace("action='/admin'", f"action='{page_routes['overview']}'")
+    rendered_page = rendered_page.replace('action="/admin"', f'action="{escape(page_routes["overview"], quote=True)}"')
+    rendered_page = rendered_page.replace("/admin/traffic", page_routes["overview"] + "/traffic")
+    return rendered_page
 
 
 def migration_table(migrations, csrf):

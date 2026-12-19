@@ -1162,6 +1162,10 @@ class ControllerApiTests(unittest.TestCase):
         app.Handler.do_GET(protected_page)
         self.assertEqual(protected_page.response[0], 404)
 
+        old_node_page = get_request("/admin/nodes")
+        app.Handler.do_GET(old_node_page)
+        self.assertEqual(old_node_page.response[0], 404)
+
         login_page = get_request("/manage-entry-2026")
         app.Handler.do_GET(login_page)
         self.assertEqual(login_page.response[0], 200)
@@ -1175,6 +1179,14 @@ class ControllerApiTests(unittest.TestCase):
         app.Handler.do_GET(authenticated_page)
         self.assertEqual(authenticated_page.response[0], 200)
         self.assertIn('id="admin-page-overview"', authenticated_page.response[1])
+
+        authenticated_nodes = get_request("/manage-entry-2026/nodes")
+        authenticated_nodes.headers = {"Cookie": "cluster_session=custom-entry-session"}
+        authenticated_nodes.is_admin = lambda: app.Handler.is_admin(authenticated_nodes)
+        app.Handler.do_GET(authenticated_nodes)
+        self.assertEqual(authenticated_nodes.response[0], 200)
+        self.assertIn('id="admin-page-nodes"', authenticated_nodes.response[1])
+        self.assertIn('name=\'return_to\' value=\'/manage-entry-2026/nodes\'', authenticated_nodes.response[1])
 
     def test_custom_admin_login_post_authenticates_and_returns_to_entry_path(self):
         app = self.controller
@@ -1313,8 +1325,8 @@ class ControllerApiTests(unittest.TestCase):
         self.assertNotIn('name="current_password"', overview)
         self.assertIn('href="/manage-entry-2026"', overview)
         self.assertIn('name=\'return_to\' value=\'/manage-entry-2026\'', overview)
-        self.assertIn('href="/admin/nodes"', overview)
-        self.assertIn('href="/admin/licenses"', overview)
+        self.assertIn('href="/manage-entry-2026/nodes"', overview)
+        self.assertIn('href="/manage-entry-2026/licenses"', overview)
 
     def test_overview_license_counts_exclude_deleted_and_legacy_revoked_cards(self):
         app = self.controller

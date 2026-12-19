@@ -57,17 +57,25 @@ def session_cookie_secure(public_url):
 COOKIE_SECURE = session_cookie_secure(PUBLIC_URL)
 PORT = int(os.environ.get("CONTROLLER_PORT", "8080"))
 HEARTBEAT_MAX_AGE = int(os.environ.get("HEARTBEAT_MAX_AGE", "120"))
-ADMIN_ROUTE_VIEWS = {
-    "/admin": "overview",
-    "/admin/nodes": "nodes",
-    "/admin/enroll": "enroll",
-    "/admin/cards": "cards",
-    "/admin/licenses": "licenses",
-    "/admin/renewal-cards": "renewal-cards",
-    "/admin/migrations": "migrations",
-    "/admin/renew": "renewal",
-    "/admin/security": "security",
+ADMIN_ROUTE_SUFFIXES = {
+    "overview": "",
+    "nodes": "/nodes",
+    "enroll": "/enroll",
+    "cards": "/cards",
+    "licenses": "/licenses",
+    "renewal-cards": "/renewal-cards",
+    "migrations": "/migrations",
+    "renewal": "/renew",
+    "security": "/security",
 }
+
+
+def admin_route_views(login_path=None):
+    base_path = (login_path or ADMIN_LOGIN_PATH).rstrip("/")
+    return {
+        base_path + suffix: view
+        for view, suffix in ADMIN_ROUTE_SUFFIXES.items()
+    }
 
 
 def validate_admin_login_path(path):
@@ -75,7 +83,7 @@ def validate_admin_login_path(path):
         return path
     if not isinstance(path, str) or not re.fullmatch(r"/[A-Za-z0-9_-]{5,64}", path):
         raise ValueError("登录路径须以 / 开头，后接 5–64 位英文字母、数字、连字符或下划线")
-    if path in ADMIN_ROUTE_VIEWS or path.startswith("/admin/"):
+    if path in admin_route_views("/admin") or path.startswith("/admin/"):
         raise ValueError("登录路径与后台管理路由冲突")
     return path
 
@@ -1417,7 +1425,7 @@ class Handler(BaseHTTPRequestHandler):
         if not csrf_token:
             return self.send_page(page("login", "请先登录"), 403)
         return_to = getattr(self, "admin_return_path", "/admin")
-        view = ADMIN_ROUTE_VIEWS.get(return_to, "overview")
+        view = admin_route_views().get(return_to, "overview")
         return self.send_page(page("admin", message, csrf_token, error=status >= 400, enrollment_error=enrollment_error, view=view), status)
 
     def authenticate_admin(self, form):
@@ -1479,7 +1487,8 @@ class Handler(BaseHTTPRequestHandler):
             except psycopg.Error:
                 logging.exception("Could not load public redeem node options")
                 return self.send_json(503, {"error": "node availability is temporarily unavailable"})
-        if self.path == "/admin/traffic":
+        request_path = urlsplit(self.path).path
+        if request_path in ("/admin/traffic", ADMIN_LOGIN_PATH.rstrip("/") + "/traffic"):
             if not self.is_admin():
                 return self.send_json(403, {"error": "authentication required"})
             try:
@@ -1544,7 +1553,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/renew":
             return self.send_page(page("renew"))
         request_path = urlsplit(self.path).path
-        admin_view = "overview" if request_path == ADMIN_LOGIN_PATH else ADMIN_ROUTE_VIEWS.get(request_path)
+        admin_view = admin_route_views().get(request_path)
         if admin_view:
             if not self.is_admin():
                 if request_path == ADMIN_LOGIN_PATH:
@@ -1555,6 +1564,10 @@ class Handler(BaseHTTPRequestHandler):
             with session_lock:
                 csrf_token = sessions.get(token, "")
             return self.send_page(page("admin", notice, csrf_token, view=admin_view))
+        if request_path == "/admin" or request_path.startswith("/admin/"):
+            return self.send_page("Not found", 404)
+        if request_path.startswith(ADMIN_LOGIN_PATH.rstrip("/") + "/"):
+            return self.send_page("Not found", 404)
         return self.send_page(page())
 
     def do_POST(self):
@@ -1639,14 +1652,11 @@ class Handler(BaseHTTPRequestHandler):
         form = self.read_form()
         request_path = urlsplit(self.path).path
         return_to = form.get("return_to", ["/admin"])[0]
-        self.admin_return_path = return_to if return_to in ADMIN_ROUTE_VIEWS or return_to == ADMIN_LOGIN_PATH else "/admin"
-        if request_path == ADMIN_LOGIN_PATH and request_path != "/admin":
-            if self.is_admin():
-                return self.send_page("", 303, {"Location": ADMIN_LOGIN_PATH})
-            return self.authenticate_admin(form)
-        if request_path == "/admin":
+        route_views = admin_route_views()
+        self.admin_return_path = return_to if return_to in route_views else "/admin"
+        if request_path in ("/admin", ADMIN_LOGIN_PATH):
             if not self.is_admin():
-                if ADMIN_LOGIN_PATH != "/admin":
+                if request_path != ADMIN_LOGIN_PATH:
                     return self.send_page("Not found", 404)
                 return self.authenticate_admin(form)
             if not self.csrf_valid(form):
@@ -1972,7 +1982,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.redirect_admin(f"卡密已生成（{count} 张，每张仅展示一次）\n" + "\n".join(raw for _, raw in issued))
             return self.send_admin_page()
 
-        if self.path in ("/logout", "/admin/logout"):
+        if request_path in ("/logout", "/admin/logout", ADMIN_LOGIN_PATH.rstrip("/") + "/logout"):
             token = self.token_from_cookie()
             if not self.csrf_valid(form):
                 return self.send_admin_page("安全校验失败，请刷新页面后重试", 403)
@@ -1986,8 +1996,9 @@ class Handler(BaseHTTPRequestHandler):
                 ),
             })
 
-        if self.path in ("/renew", "/admin/renew"):
-            admin_renewal = self.path == "/admin/renew"
+        admin_renew_path = admin_route_views().get(request_path) == "renewal"
+        if request_path == "/renew" or admin_renew_path:
+            admin_renewal = admin_renew_path
             if admin_renewal and not self.csrf_valid(form):
                 return self.send_admin_page("安全校验失败，请刷新页面后重试", 403)
             activation_code = form.get("activation_code", [""])[0].strip()
