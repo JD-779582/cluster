@@ -251,12 +251,13 @@ class ControllerApiTests(unittest.TestCase):
     def setUpClass(cls):
         cls.original_environment = {
             name:os.environ.get(name)
-            for name in ("ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_PASSWORD_FILE", "ADMIN_LOGIN_PATH_FILE", "NODE_SECRETS_FILE", "DATABASE_URL", "LICENSE_HASH_KEY")
+            for name in ("ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_PASSWORD_FILE", "ADMIN_LOGIN_PATH_FILE", "ADMIN_LOGIN_PATH_PENDING_FILE", "NODE_SECRETS_FILE", "DATABASE_URL", "LICENSE_HASH_KEY")
         }
         cls.tempdir = tempfile.TemporaryDirectory()
         os.environ["ADMIN_PASSWORD"] = "test-only"
         os.environ["ADMIN_PASSWORD_FILE"] = str(Path(cls.tempdir.name) / "admin-password.hash")
         os.environ["ADMIN_LOGIN_PATH_FILE"] = str(Path(cls.tempdir.name) / "admin-login-path")
+        os.environ["ADMIN_LOGIN_PATH_PENDING_FILE"] = str(Path(cls.tempdir.name) / "admin-login-path.pending")
         os.environ["LICENSE_HASH_KEY"] = "test-only-card-hash-key-with-at-least-32-characters"
         os.environ.pop("ADMIN_PASSWORD_HASH", None)
         os.environ["NODE_SECRETS_FILE"] = str(Path(cls.tempdir.name) / "node-secrets.json")
@@ -283,8 +284,10 @@ class ControllerApiTests(unittest.TestCase):
 
     def setUp(self):
         self.controller.ADMIN_LOGIN_PATH = "/admin"
+        self.controller.ADMIN_PENDING_LOGIN_PATH = ""
         self.controller.login_attempts.clear()
         Path(self.controller.ADMIN_LOGIN_PATH_FILE).unlink(missing_ok=True)
+        Path(self.controller.ADMIN_LOGIN_PATH_PENDING_FILE).unlink(missing_ok=True)
 
     def make_request(self, path, data, authorization=""):
         harness = HandlerHarness()
@@ -1096,7 +1099,7 @@ class ControllerApiTests(unittest.TestCase):
         app = self.controller
         app.db = FakeDatabase()
         app.sessions["login-path-session"] = "login-path-csrf"
-        path_file = Path(app.ADMIN_LOGIN_PATH_FILE)
+        path_file = Path(app.ADMIN_LOGIN_PATH_PENDING_FILE)
         request = self.make_admin_form({
             "action": "set_admin_login_path",
             "csrf_token": "login-path-csrf",
@@ -1109,10 +1112,12 @@ class ControllerApiTests(unittest.TestCase):
 
         app.Handler.do_POST(request)
 
-        self.assertEqual(app.ADMIN_LOGIN_PATH, "/manage-entry-2026")
+        self.assertEqual(app.ADMIN_LOGIN_PATH, "/admin")
         self.assertEqual(path_file.read_text(encoding="utf-8").strip(), "/manage-entry-2026")
-        self.assertEqual(app.load_admin_login_path(), "/manage-entry-2026")
-        self.assertIn("管理员登录入口已更新：/manage-entry-2026", request.redirected)
+        self.assertEqual(app.load_admin_login_path(), "/admin")
+        self.assertEqual(app.load_pending_admin_login_path(), "/manage-entry-2026")
+        self.assertEqual(app.ADMIN_LOGIN_PATH, "/admin")
+        self.assertIn("已保存待生效入口：/manage-entry-2026", request.redirected)
         self.assertIn("login-path-session", app.sessions)
 
         invalid = self.make_admin_form({
@@ -1126,7 +1131,8 @@ class ControllerApiTests(unittest.TestCase):
         invalid.client_ip = lambda: "198.51.100.82"
         app.Handler.do_POST(invalid)
         self.assertEqual(invalid.response[0], 400)
-        self.assertEqual(app.ADMIN_LOGIN_PATH, "/manage-entry-2026")
+        self.assertEqual(app.ADMIN_LOGIN_PATH, "/admin")
+        self.assertEqual(app.ADMIN_PENDING_LOGIN_PATH, "/manage-entry-2026")
 
         wrong_password = self.make_admin_form({
             "action": "set_admin_login_path",
@@ -1139,7 +1145,8 @@ class ControllerApiTests(unittest.TestCase):
         wrong_password.client_ip = lambda: "198.51.100.84"
         app.Handler.do_POST(wrong_password)
         self.assertEqual(wrong_password.response[0], 403)
-        self.assertEqual(app.ADMIN_LOGIN_PATH, "/manage-entry-2026")
+        self.assertEqual(app.ADMIN_LOGIN_PATH, "/admin")
+        self.assertEqual(app.ADMIN_PENDING_LOGIN_PATH, "/manage-entry-2026")
 
     def test_custom_path_is_the_only_unauthenticated_admin_login_route(self):
         app = self.controller
@@ -1214,7 +1221,9 @@ class ControllerApiTests(unittest.TestCase):
 
     def test_logout_returns_to_custom_admin_login_path(self):
         app = self.controller
-        app.ADMIN_LOGIN_PATH = "/manage-entry-2026"
+        app.ADMIN_LOGIN_PATH = "/admin"
+        app.ADMIN_PENDING_LOGIN_PATH = "/manage-entry-2026"
+        app.save_pending_admin_login_path("/manage-entry-2026")
         app.sessions["logout-session"] = "logout-csrf"
         request = app.Handler.__new__(app.Handler)
         request.path = "/admin/logout"
@@ -1229,6 +1238,9 @@ class ControllerApiTests(unittest.TestCase):
 
         self.assertEqual(request.status, 303)
         self.assertEqual(request.response_headers["Location"], "/manage-entry-2026")
+        self.assertEqual(app.ADMIN_LOGIN_PATH, "/manage-entry-2026")
+        self.assertEqual(app.ADMIN_PENDING_LOGIN_PATH, "")
+        self.assertFalse(Path(app.ADMIN_LOGIN_PATH_PENDING_FILE).exists())
         self.assertIn("Path=/", request.response_headers["Set-Cookie"][0])
         self.assertIn("Path=/admin", request.response_headers["Set-Cookie"][1])
         self.assertNotIn("logout-session", app.sessions)
@@ -1317,6 +1329,12 @@ class ControllerApiTests(unittest.TestCase):
         self.assertIn('value="/admin" pattern="/[A-Za-z0-9_-]{5,64}" minlength="6"', page)
         self.assertIn('name="action" value="set_admin_login_path"', page)
 
+        app.ADMIN_PENDING_LOGIN_PATH = "/pending-entry-2026"
+        pending_page = app.page("admin", csrf_token=app.sessions["page-session"], view="security")
+        self.assertIn('value="/pending-entry-2026" pattern="/[A-Za-z0-9_-]{5,64}" minlength="6"', pending_page)
+        self.assertIn("退出登录时切换", pending_page)
+
+        app.ADMIN_PENDING_LOGIN_PATH = ""
         app.ADMIN_LOGIN_PATH = "/manage-entry-2026"
         updated_page = app.page("admin", csrf_token=app.sessions["page-session"], view="security")
         self.assertIn('value="/manage-entry-2026" pattern="/[A-Za-z0-9_-]{5,64}" minlength="6"', updated_page)

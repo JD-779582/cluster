@@ -40,6 +40,7 @@ ADMIN_PASSWORD_HASH = os.environ.get("ADMIN_PASSWORD_HASH", "")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 ADMIN_PASSWORD_FILE = os.environ.get("ADMIN_PASSWORD_FILE", "/data/admin-password.hash")
 ADMIN_LOGIN_PATH_FILE = os.environ.get("ADMIN_LOGIN_PATH_FILE", "/data/admin-login-path")
+ADMIN_LOGIN_PATH_PENDING_FILE = os.environ.get("ADMIN_LOGIN_PATH_PENDING_FILE", "/data/admin-login-path.pending")
 PASSWORD_HASHER = PasswordHasher()
 admin_password_lock = threading.Lock()
 if ADMIN_PASSWORD_HASH:
@@ -97,9 +98,18 @@ def load_admin_login_path():
     return validate_admin_login_path(saved_path)
 
 
-def save_admin_login_path(path):
+def load_pending_admin_login_path():
+    try:
+        with open(ADMIN_LOGIN_PATH_PENDING_FILE, encoding="utf-8") as path_file:
+            pending_path = path_file.read().strip()
+    except FileNotFoundError:
+        return ""
+    return validate_admin_login_path(pending_path)
+
+
+def write_admin_login_path_file(path, destination):
     validated_path = validate_admin_login_path(path)
-    directory = os.path.dirname(os.path.abspath(ADMIN_LOGIN_PATH_FILE))
+    directory = os.path.dirname(os.path.abspath(destination))
     os.makedirs(directory, mode=0o700, exist_ok=True)
     descriptor, temporary_path = tempfile.mkstemp(prefix=".admin-login-path-", dir=directory)
     try:
@@ -109,7 +119,7 @@ def save_admin_login_path(path):
             path_file.write(validated_path + "\n")
             path_file.flush()
             os.fsync(path_file.fileno())
-        os.replace(temporary_path, ADMIN_LOGIN_PATH_FILE)
+        os.replace(temporary_path, destination)
     except Exception:
         try:
             os.close(descriptor)
@@ -123,8 +133,50 @@ def save_admin_login_path(path):
     return validated_path
 
 
+def save_admin_login_path(path):
+    return write_admin_login_path_file(path, ADMIN_LOGIN_PATH_FILE)
+
+
+def save_pending_admin_login_path(path):
+    validated_path = validate_admin_login_path(path)
+    if validated_path == ADMIN_LOGIN_PATH:
+        try:
+            os.unlink(ADMIN_LOGIN_PATH_PENDING_FILE)
+        except FileNotFoundError:
+            pass
+        return ""
+    return write_admin_login_path_file(validated_path, ADMIN_LOGIN_PATH_PENDING_FILE)
+
+
 admin_login_path_lock = threading.Lock()
 ADMIN_LOGIN_PATH = load_admin_login_path()
+ADMIN_PENDING_LOGIN_PATH = load_pending_admin_login_path()
+if ADMIN_PENDING_LOGIN_PATH == ADMIN_LOGIN_PATH:
+    try:
+        os.unlink(ADMIN_LOGIN_PATH_PENDING_FILE)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        logging.exception("Could not remove redundant pending administrator login path")
+    ADMIN_PENDING_LOGIN_PATH = ""
+
+
+def activate_pending_admin_login_path():
+    global ADMIN_LOGIN_PATH, ADMIN_PENDING_LOGIN_PATH
+    with admin_login_path_lock:
+        pending_path = load_pending_admin_login_path()
+        if not pending_path:
+            ADMIN_PENDING_LOGIN_PATH = ""
+            return ADMIN_LOGIN_PATH
+        ADMIN_LOGIN_PATH = save_admin_login_path(pending_path)
+        ADMIN_PENDING_LOGIN_PATH = ""
+        try:
+            os.unlink(ADMIN_LOGIN_PATH_PENDING_FILE)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            logging.exception("Could not remove activated pending administrator login path")
+        return ADMIN_LOGIN_PATH
 
 
 TRUSTED_PROXY_NETWORKS = [ipaddress.ip_network(value.strip(), strict=False) for value in os.environ.get("TRUSTED_PROXY_CIDRS", "127.0.0.1/32,::1/128").split(",") if value.strip()]
@@ -1326,8 +1378,9 @@ def provision_loop():
         threading.Event().wait(5)
 
 
-def page(mode="redeem", message="", csrf_token="", results=(), error=False, enrollment_error=None, view="overview", renewal_instance=None, activation_code="", admin_login_path=None):
+def page(mode="redeem", message="", csrf_token="", results=(), error=False, enrollment_error=None, view="overview", renewal_instance=None, activation_code="", admin_login_path=None, pending_admin_login_path=None):
     login_path = admin_login_path or ADMIN_LOGIN_PATH
+    pending_login_path = ADMIN_PENDING_LOGIN_PATH if pending_admin_login_path is None else pending_admin_login_path
     if mode != "admin":
         node_options = ()
         if mode == "redeem":
@@ -1369,7 +1422,7 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
             source_port,target_port,result_message,error_message
             from jobs where job_type='migrate'
             order by (status in ('pending','running','cleanup','needs_attention')) desc,created_at desc limit 50""").fetchall()
-    return admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error, migrations, view, login_path)
+    return admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error, migrations, view, login_path, pending_login_path)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1571,7 +1624,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_page(page())
 
     def do_POST(self):
-        global ADMIN_LOGIN_PATH
+        global ADMIN_PENDING_LOGIN_PATH
         if self.path == "/api/node-heartbeat":
             supplied = self.headers.get("Authorization", "").removeprefix("Bearer ")
             try:
@@ -1676,11 +1729,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_admin_page("当前密码不正确", 403)
                 try:
                     with admin_login_path_lock:
-                        ADMIN_LOGIN_PATH = save_admin_login_path(new_path)
+                        ADMIN_PENDING_LOGIN_PATH = save_pending_admin_login_path(new_path)
                 except OSError:
-                    logging.exception("Could not save the administrator login path")
-                    return self.send_admin_page("登录入口保存失败，请稍后重试", 500)
-                return self.redirect_admin(f"管理员登录入口已更新：{ADMIN_LOGIN_PATH}")
+                    logging.exception("Could not save the pending administrator login path")
+                    return self.send_admin_page("待生效登录入口保存失败，请稍后重试", 500)
+                if ADMIN_PENDING_LOGIN_PATH:
+                    return self.redirect_admin(f"已保存待生效入口：{ADMIN_PENDING_LOGIN_PATH}。退出登录后切换。")
+                return self.redirect_admin(f"当前登录入口保持为：{ADMIN_LOGIN_PATH}")
             if action == "set_instance_state":
                 paused = form.get("paused", [""])[0]
                 if paused not in ("0", "1"):
@@ -1986,10 +2041,15 @@ class Handler(BaseHTTPRequestHandler):
             token = self.token_from_cookie()
             if not self.csrf_valid(form):
                 return self.send_admin_page("安全校验失败，请刷新页面后重试", 403)
+            try:
+                next_login_path = activate_pending_admin_login_path()
+            except OSError:
+                logging.exception("Could not activate the pending administrator login path")
+                return self.send_admin_page("登录入口切换失败，当前入口仍然有效，请稍后重试", 500)
             with session_lock:
                 sessions.pop(token, None)
             return self.send_page("", 303, {
-                "Location": ADMIN_LOGIN_PATH,
+                "Location": next_login_path,
                 "Set-Cookie": (
                     f"cluster_session=; Max-Age=0; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/",
                     f"cluster_session=; Max-Age=0; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin",

@@ -349,7 +349,7 @@ def table(title, headings, rows, empty, table_class="", table_id=""):
       <table{id_attribute} class="{table_class}"><thead><tr>{headers}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>"""
 
 
-def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error=None, migrations=(), view="overview", admin_login_path="/admin"):
+def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error=None, migrations=(), view="overview", admin_login_path="/admin", pending_admin_login_path=""):
     if view not in ADMIN_PAGE_PATHS:
         view = "overview"
     page_routes = admin_page_paths(admin_login_path)
@@ -709,12 +709,12 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
       </form>
       <form class="panel admin-entry-form" method='post' action='/admin'>{csrf}
         <input type="hidden" name="action" value="set_admin_login_path">
-        <div><h2>管理员登录入口</h2><p class="helper">保存后当前登录会话保持有效。请记住新路径，会话失效后从该路径登录。</p></div>
+        <div><h2>管理员登录入口</h2><p class="helper">当前入口为 <code>{escape(admin_login_path)}</code>。保存新路径后，退出登录时切换；当前会话继续使用当前入口。</p></div>
         <div class="form-grid admin-entry-grid">
           <label>当前密码<input name="current_password" type="password" autocomplete="current-password" required></label>
-          <label>登录路径<input name="admin_login_path" type="text" inputmode="url" autocomplete="off" value="{escape(admin_login_path, quote=True)}" pattern="/[A-Za-z0-9_-]{{5,64}}" minlength="6" maxlength="65" required></label>
+          <label>退出后启用的登录路径<input name="admin_login_path" type="text" inputmode="url" autocomplete="off" value="{escape(pending_admin_login_path or admin_login_path, quote=True)}" pattern="/[A-Za-z0-9_-]{{5,64}}" minlength="6" maxlength="65" required></label>
         </div>
-        <div class="form-actions"><button>更新登录入口</button><p class="helper">以 / 开头，后接 5–64 位英文字母、数字、连字符或下划线。</p></div>
+        <div class="form-actions"><button>保存待生效入口</button><p class="helper">以 / 开头，后接 5–64 位英文字母、数字、连字符或下划线。{f'待生效：{escape(pending_admin_login_path)}，退出后切换。' if pending_admin_login_path else '保存后当前入口保持有效，退出登录时切换。'}</p></div>
       </form>"""
 
     page_content = {
