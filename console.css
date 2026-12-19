@@ -904,11 +904,13 @@ th small, td small { display: block; margin-top: 4px; }
 .console .node-management-table th:nth-child(7),
 .console .node-management-table td:nth-child(7) { width: 12%; }
 .console .node-management-table th:nth-child(8),
-.console .node-management-table td:nth-child(8) { width: 22%; }
+.console .node-management-table td:nth-child(8) { width: 20%; }
 .console .node-management-table th:nth-child(9),
-.console .node-management-table td:nth-child(9) { width: 15%; }
+.console .node-management-table td:nth-child(9) { width: 12.5%; }
 .console .node-management-table th:nth-child(10),
-.console .node-management-table td:nth-child(10) { width: 14.5%; }
+.console .node-management-table td:nth-child(10) { width: 12%; }
+.console .node-management-table th:nth-child(11),
+.console .node-management-table td:nth-child(11) { width: 7%; }
 .console .node-table-name { color: var(--ink); font-size: 12px; font-weight: 500; }
 .console .node-management-table th[scope="row"] small,
 .console .overview-node-table th[scope="row"] small { margin-top: 3px; font-size: 10px; }
@@ -922,6 +924,8 @@ th small, td small { display: block; margin-top: 4px; }
 .console .node-management-table .node-host-form input[name="public_host"] { flex: 0 1 160px; }
 .console .node-management-table .node-state-form select { flex: 0 1 145px; }
 .console .node-api-warning { color: var(--bad); font-size: 10px; }
+.console .node-delete-button { min-height: 30px; padding: 4px 7px; font-size: 11px; white-space: nowrap; }
+.console .node-delete-note { display: block; margin-top: 4px; font-size: 10px; }
 .console .migration-error { display: block; margin-top: 4px; color: var(--bad); font-size: 10px; overflow-wrap: anywhere; }
 .console .node-management-table .inline-control .bandwidth-input { width: 76px; min-width: 0; flex: 0 0 76px; }
 .console .node-management-table .inline-control select { width: 1px; min-width: 0; flex: 1 1 auto; }

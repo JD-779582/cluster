@@ -357,6 +357,50 @@ def node_rows():
     return [dict(zip(("id", "name", "api_url", "token_hash", "public_ip", "public_host", "enabled", "capacity", "bandwidth_mbps", "port_min", "port_max", "last_seen", "active_instances", "client_cidrs", "api_ok", "api_checked_at", "state", "cpu_usage", "memory_usage", "disk_usage"), row)) for row in rows]
 
 
+def delete_node(node_id):
+    if not node_id:
+        raise ValueError("缺少节点 ID")
+    with db_lock, db.transaction():
+        node = db.execute(
+            "select name,state from nodes where id=%s for update", (node_id,),
+        ).fetchone()
+        if not node:
+            raise ValueError("节点不存在或已删除")
+        name, state = node
+        if state == "online":
+            raise ValueError("请先将节点调度状态改为排空、维护、下线或禁用")
+        instance_count = db.execute(
+            "select count(*) from instances where node_id=%s", (node_id,),
+        ).fetchone()[0]
+        if instance_count:
+            raise ValueError(f"节点仍关联 {instance_count} 条卡密/实例记录，请先迁移或处理这些记录")
+        pending_jobs = db.execute(
+            """select count(*) from jobs where (node_id=%s or source_node_id=%s)
+               and status in ('pending','running','cleanup','needs_attention')""",
+            (node_id, node_id),
+        ).fetchone()[0]
+        if pending_jobs:
+            raise ValueError(f"节点仍有 {pending_jobs} 个未完成任务，请先处理迁移任务")
+        db.execute(
+            "insert into audit_logs(actor,action,target_type,target_id,payload) values('admin','delete_node','node',%s,%s::jsonb)",
+            (node_id, json.dumps({"name": name, "state": state})),
+        )
+        db.execute("delete from enrollment_tokens where node_id=%s", (node_id,))
+        deleted = db.execute("delete from nodes where id=%s", (node_id,))
+        if deleted.rowcount != 1:
+            raise ValueError("节点记录已变化，请刷新后重试")
+
+    previous_secret = NODE_SECRETS.pop(node_id, None)
+    if previous_secret is not None:
+        try:
+            save_node_secrets()
+        except OSError:
+            NODE_SECRETS[node_id] = previous_secret
+            logging.exception("Could not remove credentials for deleted node %s", node_id)
+            raise RuntimeError("节点已从面板移除，但节点凭证文件清理失败")
+    return name
+
+
 def node_public_host(node):
     return (node.get("public_host") or node.get("public_ip") or "").strip()
 
@@ -1580,6 +1624,16 @@ class Handler(BaseHTTPRequestHandler):
                 if result.rowcount != 1:
                     return self.send_admin_page("未找到该节点", 404)
                 return self.redirect_admin(f"节点 {node_id} 的调度状态已更新")
+            if action == "delete_node":
+                node_id = form.get("node_id", [""])[0].strip()
+                try:
+                    name = delete_node(node_id)
+                except ValueError as error:
+                    return self.send_admin_page(str(error), 409)
+                except (OSError, RuntimeError):
+                    logging.exception("Could not completely remove node %s", node_id)
+                    return self.send_admin_page("节点记录已删除，但凭证文件清理失败，请检查控制器日志", 500)
+                return self.redirect_admin(f"节点 {name} 已从面板移除，服务器和 Docker 容器仍需单独处理")
             if action == "set_node_bandwidth":
                 node_id = form.get("node_id", [""])[0]
                 try:

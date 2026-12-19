@@ -177,7 +177,7 @@ def redeem_node_picker(nodes):
         {"".join(options)}{availability}
       </div>
       <div class="node-legend" aria-label="带宽负载说明"><span><i></i>空闲 &lt; 50%</span><span class="normal"><i></i>一般 50–80%</span><span class="busy"><i></i>繁忙 ≥ 80%</span></div>
-      <small class="node-refresh-status" id="node-refresh-status">带宽信息每 15 秒刷新</small>
+      <small class="node-refresh-status" id="node-refresh-status">带宽信息每 30 秒刷新</small>
     </section>"""
 
 
@@ -421,6 +421,10 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
             <input type="hidden" name="action" value="set_node_state"><input type="hidden" name="node_id" value="{node_id}">
             <select name="state" aria-label="{node_name} 调度状态">{mode_options}</select><button class="secondary">更新</button>
           </form></td>
+          <td data-label="操作"><form method="post" action="/admin">{csrf}
+            <input type="hidden" name="action" value="delete_node"><input type="hidden" name="node_id" value="{node_id}">
+            <button class="danger node-delete-button" data-confirm="确认删除节点 {node_name}？该节点必须已停止调度且没有关联实例或未完成任务。此操作仅移除面板登记和凭证，不会停止服务器或删除 Docker 容器。">删除节点</button>
+          </form><small class="node-delete-note">仅移除面板登记</small></td>
         </tr>""")
         overview_rows.append(f"""<tr>
           <th scope="row" data-label="节点"><span class="node-table-name">{node_name}</span><small class="mono">{escape(node['id'])}</small></th>
@@ -521,7 +525,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
 
     nodes_table = table(
         "雷达节点",
-        ("节点", "状态", "实例 / 容量", "CPU", "内存", "磁盘", "客户连接地址", "控制 API", "带宽上限", "调度状态"),
+        ("节点", "状态", "实例 / 容量", "CPU", "内存", "磁盘", "客户连接地址", "控制 API", "带宽上限", "调度状态", "操作"),
         node_rows,
         "尚未接入雷达节点",
         "node-management-table",
@@ -1195,14 +1199,14 @@ if (redeemNodeList) {
       redeemNodeList.replaceChildren(fragment);
       const nodeCount = document.querySelector('#redeem-node-count');
       if (nodeCount) nodeCount.textContent = String(nodes.length);
-      nodeRefreshStatus.textContent = nodes.length ? '实时资源每 15 秒刷新' : '当前没有可用节点';
+      nodeRefreshStatus.textContent = nodes.length ? '实时资源每 30 秒刷新' : '当前没有可用节点';
     } catch {
       nodeRefreshStatus.textContent = '节点信息暂时无法刷新，稍后重试';
     } finally {
       refreshingNodes = false;
       refreshButton.disabled = false;
       clearTimeout(nodeRefreshTimer);
-      nodeRefreshTimer = setTimeout(refreshRedeemNodes, 15000);
+      nodeRefreshTimer = setTimeout(refreshRedeemNodes, 30000);
     }
   }
   refreshButton.addEventListener('click', refreshRedeemNodes);

@@ -40,6 +40,8 @@ class FakeResult:
 class FakeTransaction:
     STATE_FIELDS = (
         "enrollment_used", "token_hash", "enabled", "active_instances", "api_ok", "registered_node_api_url",
+        "node_exists", "node_state", "node_instances_count", "node_pending_jobs",
+        "enrollment_tokens_deleted", "node_deleted",
         "api_checked_at", "state_updates", "licenses", "license_ids", "instances",
         "jobs",
     )
@@ -65,6 +67,12 @@ class FakeDatabase:
         self.enrollment_node = ""
         self.enrollment_api_url = "https://node.example.test"
         self.registered_node_api_url = None
+        self.node_exists = True
+        self.node_state = "online"
+        self.node_instances_count = 0
+        self.node_pending_jobs = 0
+        self.enrollment_tokens_deleted = False
+        self.node_deleted = False
         self.enrollment_bandwidth_mbps = 100
         self.enrollment_insert_params = None
         self.node_insert_params = None
@@ -111,6 +119,19 @@ class FakeDatabase:
         self.statements.append(query)
         if query == "select 1":
             return FakeResult((1,))
+        if query.startswith("select name,state from nodes where id="):
+            return FakeResult(("Node A", self.node_state) if self.node_exists else None)
+        if query.startswith("select count(*) from instances where node_id="):
+            return FakeResult((self.node_instances_count,))
+        if query.startswith("select count(*) from jobs where (node_id="):
+            return FakeResult((self.node_pending_jobs,))
+        if query.startswith("delete from enrollment_tokens where node_id="):
+            self.enrollment_tokens_deleted = True
+            return FakeResult()
+        if query.startswith("delete from nodes where id="):
+            self.node_deleted = self.node_exists
+            self.node_exists = False
+            return FakeResult(rowcount=1 if self.node_deleted else 0)
         if query.startswith("update enrollment_tokens"):
             now, supplied_hash, node_id, _ = params
             if supplied_hash != self.enrollment_hash or node_id != self.enrollment_node or self.enrollment_used:
@@ -422,6 +443,38 @@ class ControllerApiTests(unittest.TestCase):
 
         self.assertEqual(request.response, (409, "节点控制 API 仅允许查看，不能在面板中修改"))
         self.assertFalse(any(query.lower().startswith("update nodes set api_url=") for query in app.db.statements))
+
+    def test_node_deletion_requires_draining_and_no_instances_or_pending_jobs(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        with self.assertRaisesRegex(ValueError, "先将节点调度状态"):
+            app.delete_node("node-a")
+
+        app.db.node_state = "draining"
+        app.db.node_instances_count = 2
+        with self.assertRaisesRegex(ValueError, "2 条卡密/实例记录"):
+            app.delete_node("node-a")
+
+        app.db.node_instances_count = 0
+        app.db.node_pending_jobs = 1
+        with self.assertRaisesRegex(ValueError, "未完成任务"):
+            app.delete_node("node-a")
+        self.assertFalse(app.db.node_deleted)
+
+    def test_node_deletion_removes_panel_registration_and_saved_token(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.db.node_state = "disabled"
+        app.NODE_SECRETS["node-a"] = "node-secret"
+        try:
+            with unittest.mock.patch.object(app, "save_node_secrets") as save_secrets:
+                self.assertEqual(app.delete_node("node-a"), "Node A")
+            self.assertTrue(app.db.node_deleted)
+            self.assertTrue(app.db.enrollment_tokens_deleted)
+            self.assertNotIn("node-a", app.NODE_SECRETS)
+            save_secrets.assert_called_once_with()
+        finally:
+            app.NODE_SECRETS.pop("node-a", None)
 
     def test_existing_node_enrollment_cannot_change_control_api_address(self):
         app = self.controller
