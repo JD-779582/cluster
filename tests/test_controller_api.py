@@ -1167,7 +1167,16 @@ class ControllerApiTests(unittest.TestCase):
         self.assertEqual(login_page.response[0], 200)
         self.assertIn("action='/manage-entry-2026'", login_page.response[1])
 
-    def test_custom_admin_login_post_authenticates_and_returns_to_admin(self):
+        app.db = FakeDatabase()
+        app.sessions["custom-entry-session"] = "custom-entry-csrf"
+        authenticated_page = get_request("/manage-entry-2026")
+        authenticated_page.headers = {"Cookie": "cluster_session=custom-entry-session"}
+        authenticated_page.is_admin = lambda: app.Handler.is_admin(authenticated_page)
+        app.Handler.do_GET(authenticated_page)
+        self.assertEqual(authenticated_page.response[0], 200)
+        self.assertIn('id="admin-page-overview"', authenticated_page.response[1])
+
+    def test_custom_admin_login_post_authenticates_and_returns_to_entry_path(self):
         app = self.controller
         app.ADMIN_LOGIN_PATH = "/manage-entry-2026"
         app.sessions.clear()
@@ -1180,14 +1189,15 @@ class ControllerApiTests(unittest.TestCase):
         request.response_headers = {}
         request.response = None
         request.send_response = lambda status: setattr(request, "status", status)
-        request.send_header = lambda key, value: request.response_headers.__setitem__(key, value)
+        request.send_header = lambda key, value: request.response_headers.setdefault(key, []).append(value)
         request.end_headers = lambda: None
         request.wfile = io.BytesIO()
         app.Handler.do_POST(request)
 
         self.assertEqual(request.status, 303)
-        self.assertEqual(request.response_headers["Location"], "/admin")
-        self.assertIn("Path=/admin", request.response_headers["Set-Cookie"])
+        self.assertEqual(request.response_headers["Location"][0], "/manage-entry-2026")
+        self.assertIn("Path=/", request.response_headers["Set-Cookie"][0])
+        self.assertIn("Path=/admin", request.response_headers["Set-Cookie"][1])
         self.assertEqual(len(app.sessions), 1)
 
     def test_logout_returns_to_custom_admin_login_path(self):
@@ -1207,6 +1217,8 @@ class ControllerApiTests(unittest.TestCase):
 
         self.assertEqual(request.status, 303)
         self.assertEqual(request.response_headers["Location"], "/manage-entry-2026")
+        self.assertIn("Path=/", request.response_headers["Set-Cookie"][0])
+        self.assertIn("Path=/admin", request.response_headers["Set-Cookie"][1])
         self.assertNotIn("logout-session", app.sessions)
 
     def test_admin_password_change_rejects_wrong_current_password_and_mismatch(self):
@@ -1299,6 +1311,8 @@ class ControllerApiTests(unittest.TestCase):
 
         overview = app.page("admin", csrf_token=app.sessions["page-session"], view="overview")
         self.assertNotIn('name="current_password"', overview)
+        self.assertIn('href="/manage-entry-2026"', overview)
+        self.assertIn('name=\'return_to\' value=\'/manage-entry-2026\'', overview)
         self.assertIn('href="/admin/nodes"', overview)
         self.assertIn('href="/admin/licenses"', overview)
 

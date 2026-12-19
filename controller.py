@@ -1386,21 +1386,29 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         for key, value in (headers or {}).items():
-            self.send_header(key, value)
+            values = value if isinstance(value, (tuple, list)) else (value,)
+            for header_value in values:
+                self.send_header(key, header_value)
         self.end_headers()
         self.wfile.write(raw)
 
     def token_from_cookie(self):
         value = self.headers.get("Cookie", "")
+        tokens = []
         for item in value.split(";"):
             key, _, token = item.strip().partition("=")
             if key == "cluster_session":
-                return token
-        return ""
+                tokens.append(token)
+        with session_lock:
+            for token in reversed(tokens):
+                if token in sessions:
+                    return token
+        return tokens[-1] if tokens else ""
 
     def is_admin(self):
+        token = self.token_from_cookie()
         with session_lock:
-            return self.token_from_cookie() in sessions
+            return token in sessions
 
     def send_admin_page(self, message="", status=200, enrollment_error=None):
         session = self.token_from_cookie()
@@ -1428,8 +1436,11 @@ class Handler(BaseHTTPRequestHandler):
         with session_lock:
             sessions[token] = csrf_token
         return self.send_page("", 303, {
-            "Location": "/admin",
-            "Set-Cookie": f"cluster_session={token}; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin; Max-Age=28800",
+            "Location": ADMIN_LOGIN_PATH,
+            "Set-Cookie": (
+                f"cluster_session={token}; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/; Max-Age=28800",
+                f"cluster_session=; Max-Age=0; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin",
+            ),
         })
 
     def csrf_valid(self, form):
@@ -1533,11 +1544,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/renew":
             return self.send_page(page("renew"))
         request_path = urlsplit(self.path).path
-        if request_path == ADMIN_LOGIN_PATH and request_path != "/admin":
-            if self.is_admin():
-                return self.send_page("", 303, {"Location": "/admin"})
-            return self.send_page(page("login"))
-        admin_view = ADMIN_ROUTE_VIEWS.get(request_path)
+        admin_view = "overview" if request_path == ADMIN_LOGIN_PATH else ADMIN_ROUTE_VIEWS.get(request_path)
         if admin_view:
             if not self.is_admin():
                 if request_path == ADMIN_LOGIN_PATH:
@@ -1632,10 +1639,10 @@ class Handler(BaseHTTPRequestHandler):
         form = self.read_form()
         request_path = urlsplit(self.path).path
         return_to = form.get("return_to", ["/admin"])[0]
-        self.admin_return_path = return_to if return_to in ADMIN_ROUTE_VIEWS else "/admin"
+        self.admin_return_path = return_to if return_to in ADMIN_ROUTE_VIEWS or return_to == ADMIN_LOGIN_PATH else "/admin"
         if request_path == ADMIN_LOGIN_PATH and request_path != "/admin":
             if self.is_admin():
-                return self.send_page("", 303, {"Location": "/admin"})
+                return self.send_page("", 303, {"Location": ADMIN_LOGIN_PATH})
             return self.authenticate_admin(form)
         if request_path == "/admin":
             if not self.is_admin():
@@ -1971,7 +1978,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_admin_page("安全校验失败，请刷新页面后重试", 403)
             with session_lock:
                 sessions.pop(token, None)
-            return self.send_page("", 303, {"Location": ADMIN_LOGIN_PATH, "Set-Cookie": f"cluster_session=; Max-Age=0; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin"})
+            return self.send_page("", 303, {
+                "Location": ADMIN_LOGIN_PATH,
+                "Set-Cookie": (
+                    f"cluster_session=; Max-Age=0; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/",
+                    f"cluster_session=; Max-Age=0; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin",
+                ),
+            })
 
         if self.path in ("/renew", "/admin/renew"):
             admin_renewal = self.path == "/admin/renew"
@@ -2087,7 +2100,7 @@ class Handler(BaseHTTPRequestHandler):
         ADMIN_NOTICES[token] = message
         self.send_response(303)
         self.send_header("Location", getattr(self, "admin_return_path", "/admin"))
-        self.send_header("Set-Cookie", f"cluster_session={token}; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin; Max-Age=28800")
+        self.send_header("Set-Cookie", f"cluster_session={token}; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/; Max-Age=28800")
         self.end_headers()
 
 

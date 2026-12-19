@@ -342,7 +342,10 @@ def table(title, headings, rows, empty, table_class="", table_id=""):
 def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error=None, migrations=(), view="overview", admin_login_path="/admin"):
     if view not in ADMIN_PAGE_PATHS:
         view = "overview"
-    return_path = ADMIN_PAGE_PATHS[view]
+    page_routes = dict(ADMIN_PAGE_PATHS)
+    page_routes["overview"] = admin_login_path
+    admin_home_path = escape(admin_login_path, quote=True)
+    return_path = page_routes[view]
     csrf = (
         f"<input type='hidden' name='csrf_token' value='{escape(csrf_token, quote=True)}'>"
         f"<input type='hidden' name='return_to' value='{escape(return_path, quote=True)}'>"
@@ -563,7 +566,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
     renewal_count = len(licenses) - activation_count
 
     overview_content = f"""
-      <div class="page-heading"><div><p class="eyebrow">集群运行</p><h1>运行总览</h1><p class="page-description">节点健康、实例容量与卡密使用情况</p></div><a class="secondary button" href="/admin">刷新数据</a></div>
+      <div class="page-heading"><div><p class="eyebrow">集群运行</p><h1>运行总览</h1><p class="page-description">节点健康、实例容量与卡密使用情况</p></div><a class="secondary button" href="{admin_home_path}">刷新数据</a></div>
       {notice(message, error)}
       <section class="admin-kpis" aria-label="集群指标">
         <article class="admin-kpi"><span>节点在线</span><strong class="mono">{online}<small> / {len(nodes)}</small></strong></article>
@@ -737,7 +740,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
     nav = "".join(
         f'<section class="nav-group"><p class="sidebar-label">{group_label}</p><nav aria-label="{group_label}">' +
         "".join(
-            f'<a href="{ADMIN_PAGE_PATHS[key]}"' + (' aria-current="page"' if key == view else "") + f'>{label}</a>'
+            f'<a href="{page_routes[key]}"' + (' aria-current="page"' if key == view else "") + f'>{label}</a>'
             for key, label in links
         ) + "</nav></section>"
         for group_label, links in nav_groups
@@ -752,7 +755,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
     }
     tabs = tab_groups.get(view, ())
     page_tabs = "".join(
-        f'<a href="{ADMIN_PAGE_PATHS[key]}"' + (' aria-current="page"' if key == view else "") + f'>{label}</a>'
+        f'<a href="{page_routes[key]}"' + (' aria-current="page"' if key == view else "") + f'>{label}</a>'
         for key, label in tabs
     )
     page_tabs = f'<nav class="page-tabs" aria-label="相关页面">{page_tabs}</nav>' if page_tabs else ""
@@ -764,7 +767,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
     return document("集群控制台", f"""
     <div class="console">
       <aside class="sidebar">
-        <a class="brand brand-link" href="/admin"><span class="brand-mark" aria-hidden="true"></span><span>云汐雷达 Yunsea</span></a>
+        <a class="brand brand-link" href="{admin_home_path}"><span class="brand-mark" aria-hidden="true"></span><span>云汐雷达 Yunsea</span></a>
         <details class="mobile-navigation">
           <summary>菜单</summary>
           <div class="mobile-navigation-panel"><div class="sidebar-navigation">{nav}</div></div>
@@ -788,7 +791,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
           </div>
         </header>
         <main class="workspace-body" id="admin-page-{view}">
-          <nav class="admin-breadcrumb" aria-label="当前位置"><a href="/admin">控制台</a><span class="breadcrumb-separator" aria-hidden="true">›</span><span>{breadcrumb_sections[view]}</span><span class="breadcrumb-separator" aria-hidden="true">›</span><strong aria-current="page">{page_titles[view]}</strong></nav>
+          <nav class="admin-breadcrumb" aria-label="当前位置"><a href="{admin_home_path}">控制台</a><span class="breadcrumb-separator" aria-hidden="true">›</span><span>{breadcrumb_sections[view]}</span><span class="breadcrumb-separator" aria-hidden="true">›</span><strong aria-current="page">{page_titles[view]}</strong></nav>
           {page_tabs}
           {page_content}
         </main>

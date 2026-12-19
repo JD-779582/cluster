@@ -34,7 +34,7 @@ sudo bash ./deploy-controller.sh panel.example.com
 
 登录后可在管理面板的“账户安全”区域修改管理员密码。操作时需要验证当前密码，新密码使用 Argon2id 哈希并保存到持久化 `controller-data` 卷中的 `/data/admin-password.hash`，其他已登录会话会退出。保留 `controller-data` 卷，以便容器重建后继续使用新密码。首次部署和该文件不存在时，面板仍使用 `.env` 中的初始管理员密码或哈希。
 
-“账户安全”页面还可修改管理员登录入口。默认入口为 `/admin`。自定义入口须以 `/` 开头，后接 5–64 位英文字母、数字、连字符或下划线，并保存在持久化 `controller-data` 卷的 `/data/admin-login-path`。保存时须重新输入当前管理员密码并通过 CSRF 校验。修改后当前会话继续有效，未登录访问默认 `/admin` 及其他后台页面会返回 404。保留 `controller-data` 卷并将登录入口文件纳入备份。如果忘记自定义路径，可在项目目录运行以下命令删除设置并重启控制器，入口会恢复为 `/admin`。
+“账户安全”页面还可修改管理员登录入口。默认入口为 `/admin`。自定义入口须以 `/` 开头，后接 5–64 位英文字母、数字、连字符或下划线，并保存在持久化 `controller-data` 卷的 `/data/admin-login-path`。保存时须重新输入当前管理员密码并通过 CSRF 校验。修改后当前会话继续有效，登录成功后总览继续显示在该自定义路径。未登录访问默认 `/admin` 及其他后台页面会返回 404。保留 `controller-data` 卷并将登录入口文件纳入备份。如果忘记自定义路径，可在项目目录运行以下命令删除设置并重启控制器，入口会恢复为 `/admin`。
 
 ```bash
 docker compose exec controller python -c 'from pathlib import Path; Path("/data/admin-login-path").unlink(missing_ok=True)'
