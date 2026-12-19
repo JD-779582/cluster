@@ -1148,6 +1148,40 @@ class ControllerApiTests(unittest.TestCase):
         self.assertEqual(app.ADMIN_LOGIN_PATH, "/admin")
         self.assertEqual(app.ADMIN_PENDING_LOGIN_PATH, "/manage-entry-2026")
 
+    def test_admin_renewal_resolves_activation_card_text_to_its_record_id(self):
+        app = self.controller
+        app.db = FakeDatabase()
+        app.db.licenses["CRE30XX-AAAA-BBBB-CCCC"] = (30, "used")
+        app.db.license_ids["CRE30XX-AAAA-BBBB-CCCC"] = "activation-record-id"
+
+        with unittest.mock.patch.object(app, "extend_instance_by_id", return_value=("radar.example.test:12345", "2030-01-01T00:00:00+00:00", 30)) as extend:
+            result = app.extend_instance_by_code("CRE30XX-AAAA-BBBB-CCCC", 30)
+
+        extend.assert_called_once_with("activation-record-id", 30)
+        self.assertEqual(result[0], "radar.example.test:12345")
+
+        app.db.licenses["CRE30XX-DDDD-EEEE-FFFF"] = (30, "new")
+        with self.assertRaisesRegex(ValueError, "尚未兑换"):
+            app.extend_instance_by_code("CRE30XX-DDDD-EEEE-FFFF", 30)
+
+    def test_admin_renewal_form_submits_the_opening_card_code(self):
+        app = self.controller
+        request = self.make_admin_form({
+            "activation_code": "CRE30XX-AAAA-BBBB-CCCC",
+            "days": "45",
+            "csrf_token": "renew-csrf",
+        })
+        request.path = "/admin/renew"
+        request.csrf_valid = lambda form: form.get("csrf_token") == ["renew-csrf"]
+        with unittest.mock.patch.object(
+            app, "extend_instance_by_code",
+            return_value=("radar.example.test:12345", "2030-01-01T00:00:00+00:00", 45),
+        ) as extend:
+            app.Handler.do_POST(request)
+
+        extend.assert_called_once_with("CRE30XX-AAAA-BBBB-CCCC", 45)
+        self.assertIn("radar.example.test:12345", request.redirected)
+
     def test_custom_path_is_the_only_unauthenticated_admin_login_route(self):
         app = self.controller
         app.ADMIN_LOGIN_PATH = "/manage-entry-2026"

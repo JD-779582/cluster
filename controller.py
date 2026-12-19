@@ -803,6 +803,16 @@ def extend_instance(activation_code, days, renewal_code=None):
     return extend_instance_by_id(activation[0], days, renewal[0] if renewal else None)
 
 
+def extend_instance_by_code(activation_code, days):
+    with db_lock:
+        activation = find_license(activation_code, "activation")
+    if not activation:
+        raise ValueError("开通卡密无效或不存在")
+    if activation[2] not in ("used", "expired"):
+        raise ValueError("这张开通卡密尚未兑换，暂时没有可续期的实例")
+    return extend_instance_by_id(activation[0], days)
+
+
 def renewal_instance_details(activation_code):
     with db_lock:
         activation = find_license(activation_code, "activation")
@@ -2074,7 +2084,7 @@ class Handler(BaseHTTPRequestHandler):
                     days = int(form.get("days", ["0"])[0])
                     if not 1 <= days <= 3650:
                         raise ValueError("请输入 1 到 3650 天的续期期限")
-                    address, expiry, days = extend_instance_by_id(form.get("license_id", [""])[0], days)
+                    address, expiry, days = extend_instance_by_code(activation_code, days)
                 else:
                     address, expiry, days = extend_instance(activation_code, None, renewal_code)
                 if admin_renewal:

@@ -228,6 +228,17 @@ class CustomerPageTests(unittest.TestCase):
         )
         self.assertIn("action='/Yunsea'", cards_page)
 
+    def test_admin_renewal_uses_full_activation_card_instead_of_hidden_record_id(self):
+        page = admin_page(
+            nodes=[], node_counts={}, licenses=[], license_counts={"used": 0, "new": 0},
+            is_healthy=lambda node: True, csrf_token="csrf-value", message="", error=False,
+            view="renewal",
+        )
+
+        self.assertIn("输入完整开通卡密，延长它关联的实例服务时间", page)
+        self.assertIn('name="activation_code" autocomplete="off"', page)
+        self.assertNotIn('name="license_id"', page)
+
     def test_card_generation_page_groups_purpose_and_shows_live_format_preview(self):
         page = admin_page(
             nodes=[], node_counts={}, licenses=[], license_counts={},

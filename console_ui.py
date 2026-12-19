@@ -685,11 +685,11 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
       {migrations_table}"""
 
     renewal_content = f"""
-      <div class="page-heading"><div><p class="eyebrow">实例管理</p><h1>续期实例</h1><p class="page-description">按卡密 ID 延长实例服务时间</p></div></div>
+      <div class="page-heading"><div><p class="eyebrow">实例管理</p><h1>续期实例</h1><p class="page-description">输入完整开通卡密，延长它关联的实例服务时间</p></div></div>
       {notice(message, error)}
       <form class="panel renewal-form" method='post' action='{page_routes['renewal']}'>{csrf}
         <div class="form-grid renewal-grid">
-          <label>开通卡密 ID<input name="license_id" autocomplete="off" required></label>
+          <label>开通卡密<input name="activation_code" autocomplete="off" placeholder="输入完整开通卡密" required></label>
           <label>续期天数<input name="days" type="number" min="1" max="3650" value="30" required></label>
         </div>
         <div class="form-actions"><button>提交续期</button><p class="helper">有效实例从原到期时间延长，已到期实例从恢复时间起算</p></div>
