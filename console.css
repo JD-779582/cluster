@@ -1975,3 +1975,224 @@ th small, td small { display: block; margin-top: 4px; }
   .console #admin-page-security .page-heading .button { grid-column: 2; grid-row: 1; }
   .console .license-table th[data-label="卡密"] .license-code { flex-wrap: nowrap; }
 }
+
+/* Admin readability pass, adapted to the live cluster modules. */
+.console {
+  --admin-body-size: 15px;
+  --admin-secondary-size: 13.5px;
+  --admin-table-size: 14px;
+  --admin-title-size: 26px;
+  grid-template-columns: 248px minmax(0, 1fr);
+  font-size: var(--admin-body-size);
+  line-height: 1.55;
+}
+.console h1 { font-size: var(--admin-title-size); line-height: 1.25; font-weight: 500; }
+.console h2 { font-size: 18px; line-height: 1.35; font-weight: 500; }
+.console h3 { font-size: 16px; line-height: 1.4; font-weight: 500; }
+.console .muted,
+.console .helper,
+.console small { font-size: var(--admin-secondary-size); }
+.console .mono { font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.console .sidebar { padding: 20px 14px; }
+.console .sidebar .brand { padding: 4px 10px 20px; font-size: 18px; }
+.console .sidebar-label { margin: 16px 10px 8px; font-size: 12px; }
+.console .sidebar-navigation { gap: 12px; }
+.console .nav-group nav { gap: 3px; }
+.console .nav-group nav a { min-height: 38px; padding: 8px 10px; font-size: 14.5px; }
+.console .topbar { min-height: 62px; padding-inline: 28px; }
+.console .topbar-context > strong,
+.console .profile-trigger { font-size: 14px; }
+.console .topbar-context > span,
+.console .profile-dropdown a,
+.console .profile-logout { font-size: 13.5px; }
+.console .profile-trigger { min-height: 40px; padding: 4px 10px 4px 6px; }
+.console .profile-avatar { width: 30px; height: 30px; font-size: 14px; }
+.console .profile-dropdown a,
+.console .profile-logout { min-height: 40px; }
+.console .workspace-body { padding: 28px 28px 48px; }
+.console .admin-breadcrumb { margin-bottom: 12px; font-size: 13.5px; }
+.console .page-tabs { min-height: 42px; margin-bottom: 24px; }
+.console .page-tabs a { min-height: 42px; padding: 9px 14px; font-size: 14px; }
+.console .page-heading { gap: 18px; margin-bottom: 22px; }
+.console .page-heading > div { gap: 6px; }
+.console .page-heading .eyebrow { font-size: 13px; }
+.console .page-description { font-size: 15px; line-height: 1.5; }
+.console .admin-kpis { gap: 16px; margin-bottom: 22px; }
+.console .admin-kpi { min-height: 104px; gap: 8px; padding: 18px 20px; border-radius: 10px; }
+.console .admin-kpi > span { font-size: 13.5px; }
+.console .admin-kpi > strong { font-size: 28px; }
+.console .admin-kpi > strong small { font-size: 14px; }
+.console .panel,
+.console .node-record,
+.console .overview-data { border-radius: 10px; }
+.console .panel { padding: 22px; }
+.console .table-toolbar { min-height: 60px; padding: 12px 16px; }
+.console .table-toolbar h2 { font-size: 16px; }
+.console .table-toolbar .helper { font-size: 13.5px; }
+.console .table-wrap { border-radius: 8px; }
+.console table { font-size: var(--admin-table-size); line-height: 1.5; }
+.console th,
+.console td { padding: 12px 14px; }
+.console thead th { font-size: 13.5px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.console td.empty { padding: 28px 16px; }
+.console button,
+.console .button { min-height: 40px; padding: 8px 14px; border-radius: 8px; font-size: 14px; }
+.console label { gap: 7px; font-size: 13.5px; }
+.console input,
+.console select,
+.console textarea { min-height: 42px; padding: 8px 12px; border-radius: 8px; font-size: 14.5px; }
+.console input[type="checkbox"],
+.console input[type="radio"] { width: 18px; min-height: 18px; }
+.console .form-grid { gap: 18px; }
+.console .form-actions { gap: 12px; margin-top: 16px; }
+.console .issue-form { width: 100%; max-width: 1280px; gap: 20px; padding: 24px; }
+.console .issue-layout { gap: 20px; }
+.console .issue-controls { gap: 20px; }
+.console .issue-kind-option { min-height: 72px; padding: 14px; border-radius: 8px; }
+.console .issue-kind-option strong { font-size: 15px; }
+.console .issue-kind-option small { font-size: 13.5px; }
+.console .issue-format { gap: 12px; padding: 20px; border-radius: 10px; }
+.console .issue-format .eyebrow,
+.console .issue-format .helper { font-size: 13.5px; }
+.console .issue-format code { font-size: 18px; }
+.console .issue-submit { gap: 14px; padding-top: 16px; }
+.console .notice { margin: 12px 0; padding: 14px 16px; border-radius: 8px; font-size: 14px; }
+.console .filters { gap: 12px; margin-bottom: 14px; }
+.console #delete-selected { gap: 12px; margin-bottom: 14px; padding: 12px 14px; border-radius: 8px; }
+.console .license-table th,
+.console .license-table td { padding: 10px 9px; }
+.console .license-table th[data-sort] { padding: 8px; }
+.console .license-table th[data-sort] button { min-height: 34px; font-size: 13px; }
+.console .license-table td[data-label="操作"] form { flex-wrap: wrap; gap: 6px; font-size: 13px; }
+.console .license-table td[data-label="操作"] button { min-height: 34px; padding: 6px 9px; font-size: 13px; }
+.console .license-table td[data-label="操作"] input[type="number"] { width: 48px; min-height: 34px; font-size: 13px; }
+.console .license-code { gap: 8px; }
+.console .license-code code { font-size: 13px; }
+.console .license-code .copy { min-height: 34px; padding: 6px 9px; font-size: 12.5px; }
+.console .license-table td[data-label="流量"] { font-size: 12.5px; }
+.console .state { gap: 7px; font-size: 13px; }
+.console .state::before { width: 7px; height: 7px; }
+.console .mobile-license-sort { gap: 10px; margin-bottom: 12px; font-size: 14px; }
+.console .mobile-license-sort select { min-height: 40px; font-size: 14px; }
+.console .node-record-list { gap: 12px; }
+.console .node-record { padding: 20px; }
+.console .node-record-heading { gap: 16px; padding-bottom: 16px; }
+.console .node-record-heading .mono { font-size: 13px; }
+.console .node-record-metrics { padding: 16px 0; }
+.console .node-record-metrics > div { padding-inline: 16px; }
+.console .node-record-metrics dt { font-size: 13px; }
+.console .node-record-metrics dd { font-size: 16px; }
+.console .node-record-controls { gap: 16px; padding-top: 16px; }
+.console .node-record-controls button { min-height: 40px; padding-inline: 12px; }
+.console .node-api { gap: 6px; font-size: 13.5px; }
+.console .node-api-warning,
+.console .migration-error { font-size: 13px; }
+.console .node-management-table .inline-control { gap: 6px; }
+.console .node-management-table .inline-control input,
+.console .node-management-table .inline-control select { min-height: 38px; padding: 6px 8px; font-size: 13px; }
+.console .node-management-table .inline-control button { min-height: 38px; padding: 6px 9px; font-size: 13px; }
+.console .node-management-table .inline-control > span { font-size: 12px; }
+.console .node-table-name { font-size: 14px; }
+.console .node-management-table th[scope="row"] small,
+.console .overview-node-table th[scope="row"] small { font-size: 12.5px; }
+
+@media (max-width: 1500px) {
+  .console .node-management-table { overflow: visible; }
+  .console .node-management-table table,
+  .console .node-management-table tbody { display: block; width: 100%; }
+  .console .node-management-table thead { display: none; }
+  .console .node-management-table tbody { display: grid; gap: 12px; }
+  .console .node-management-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow: hidden;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .console .node-management-table tr > th[scope="row"] {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    justify-content: space-between;
+    width: auto;
+    padding: 12px 14px;
+    background: var(--raised);
+  }
+  .console .node-management-table td {
+    display: grid;
+    grid-template-columns: minmax(84px, .7fr) minmax(0, 1.3fr);
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .console .node-management-table td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+}
+
+@media (max-width: 1100px) {
+  .console .issue-layout { grid-template-columns: minmax(0, 1fr); }
+  .console .issue-format { min-height: 128px; }
+  .console .issue-form { max-width: none; }
+}
+
+@media (max-width: 760px) {
+  .console { grid-template-columns: minmax(0, 1fr); }
+  .console .sidebar { width: auto; height: auto; padding: 10px 12px 8px; }
+  .console .sidebar nav a { min-height: 36px; padding: 7px 10px; font-size: 14px; }
+  .console .workspace-body { padding: 20px 16px 32px; }
+  .console h1 { font-size: 23px; }
+  .console .page-heading .button { min-height: 40px; padding-inline: 12px; font-size: 13.5px; }
+  .console .table-toolbar { min-height: 56px; padding: 10px 12px; }
+  .console .admin-kpis { gap: 12px; }
+  .console .admin-kpi { min-height: 92px; padding: 14px; }
+  .console .issue-form { gap: 16px; padding: 18px; }
+  .console .issue-controls { gap: 16px; }
+  .console .node-record { padding: 16px; }
+  .console .node-record-controls button { min-height: 40px; }
+  .console .overview-node-table td::before,
+  .console .migration-table td::before,
+  .console .license-table td::before,
+  .console .overview-node-table th[scope="row"]::before,
+  .console .migration-table th[scope="row"]::before,
+  .console .license-table th[scope="row"]::before { font-size: 13px; }
+  .console .overview-node-table th,
+  .console .overview-node-table td,
+  .console .migration-table th,
+  .console .migration-table td,
+  .console .license-table th,
+  .console .license-table td { padding: 10px 8px; }
+  .console .license-table td[data-label="操作"] form { gap: 6px; font-size: 13px; }
+  .console .license-table td[data-label="操作"] button,
+  .console .license-code .copy { min-height: 36px; font-size: 13px; }
+  .console .license-table td[data-label="操作"] button { padding: 6px 9px; }
+}
+
+@media (max-width: 520px) {
+  .console .workspace-body { padding: 16px 12px 28px; }
+  .console .page-heading { gap: 10px; margin-bottom: 18px; }
+  .console .page-description { font-size: 14px; }
+  .console .admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .console .admin-kpi { min-height: 88px; padding: 12px; }
+  .console .admin-kpi > span { font-size: 13px; }
+  .console .admin-kpi > strong { font-size: 24px; }
+  .console .node-management-table tr { grid-template-columns: minmax(0, 1fr); }
+  .console .node-record-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .console .node-record-metrics dt { font-size: 13px; }
+  .console .node-record-controls { grid-template-columns: minmax(0, 1fr); }
+  .console .issue-kind { grid-template-columns: minmax(0, 1fr); }
+  .console .issue-values { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 380px) {
+  .console .admin-kpis { grid-template-columns: minmax(0, 1fr); }
+  .console .issue-values { grid-template-columns: minmax(0, 1fr); }
+}
