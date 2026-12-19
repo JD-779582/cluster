@@ -2215,3 +2215,72 @@ th small, td small { display: block; margin-top: 4px; }
   .console .admin-kpis { grid-template-columns: minmax(0, 1fr); }
   .console .issue-values { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Breadcrumb and related-page navigation use separate visual roles. */
+.console .admin-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.console .admin-breadcrumb a {
+  color: var(--muted);
+  text-decoration: none;
+  text-underline-offset: 0;
+}
+.console .admin-breadcrumb a:hover { color: var(--accent); text-decoration: none; }
+.console .admin-breadcrumb .breadcrumb-separator { color: #9aa4b2; }
+.console .admin-breadcrumb strong { color: var(--ink); font-size: 14px; font-weight: 600; }
+.console .page-tabs {
+  display: inline-flex;
+  width: max-content;
+  max-width: 100%;
+  min-height: 0;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 24px;
+  padding: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  background: #eef2f7;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+.console .page-tabs::-webkit-scrollbar { display: none; }
+.console .page-tabs a {
+  position: static;
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-height: 38px;
+  align-items: center;
+  padding: 8px 14px;
+  color: var(--secondary);
+  border: 0;
+  border-radius: 7px;
+  font-size: 14px;
+  line-height: 1.4;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.console .page-tabs a:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, .65);
+}
+.console .page-tabs a[aria-current="page"] {
+  color: var(--accent-hover);
+  background: #fff;
+  border: 0;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, .08);
+}
+.console .page-tabs a[aria-current="page"]::after { display: none; content: none; }
+
+@media (max-width: 760px) {
+  .console .page-tabs { gap: 3px; margin-bottom: 20px; }
+  .console .page-tabs a { min-height: 36px; padding: 7px 12px; font-size: 13.5px; }
+}

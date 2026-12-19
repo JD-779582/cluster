@@ -768,7 +768,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
           </div>
         </header>
         <main class="workspace-body" id="admin-page-{view}">
-          <nav class="admin-breadcrumb" aria-label="当前位置"><a href="/admin">控制台</a><span aria-hidden="true">/</span><span>{breadcrumb_sections[view]}</span><span aria-hidden="true">/</span><strong>{page_titles[view]}</strong></nav>
+          <nav class="admin-breadcrumb" aria-label="当前位置"><a href="/admin">控制台</a><span class="breadcrumb-separator" aria-hidden="true">›</span><span>{breadcrumb_sections[view]}</span><span class="breadcrumb-separator" aria-hidden="true">›</span><strong aria-current="page">{page_titles[view]}</strong></nav>
           {page_tabs}
           {page_content}
         </main>

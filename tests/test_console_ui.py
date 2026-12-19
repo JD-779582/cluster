@@ -147,6 +147,8 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("账户安全", page)
         self.assertIn("退出登录", page)
         self.assertIn('class="admin-breadcrumb"', page)
+        self.assertIn('class="breadcrumb-separator" aria-hidden="true">›</span>', page)
+        self.assertIn('<strong aria-current="page">生成卡密</strong>', page)
         self.assertIn('class="page-tabs"', page)
         self.assertIn('class="nav-group"', page)
         self.assertIn("name='return_to' value='/admin/cards'", page)
