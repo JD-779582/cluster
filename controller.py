@@ -75,6 +75,9 @@ COOKIE_SECURE = session_cookie_secure(PUBLIC_URL)
 PORT = int(os.environ.get("CONTROLLER_PORT", "8080"))
 HEARTBEAT_MAX_AGE = int(os.environ.get("HEARTBEAT_MAX_AGE", "120"))
 EXPIRED_CONTAINER_RETENTION = timedelta(days=5)
+TRAFFIC_SAMPLE_INTERVAL_SECONDS = max(
+    15, min(300, int(os.environ.get("TRAFFIC_SAMPLE_INTERVAL_SECONDS", "30"))),
+)
 ADMIN_ROUTE_SUFFIXES = {
     "overview": "",
     "nodes": "/nodes",
@@ -870,9 +873,9 @@ def redeem_node_options():
         traffic_rows = db.execute(
             """select node_id,sum(traffic_upload_rate),sum(traffic_download_rate),max(traffic_sampled_at)
                from instances where node_id=any(%s) and status='active'
-                 and traffic_sampled_at > now() - interval '60 seconds'
+                 and traffic_sampled_at > now() - (%s * interval '1 second')
                group by node_id""",
-            (node_ids,),
+            (node_ids, TRAFFIC_SAMPLE_INTERVAL_SECONDS * 2),
         ).fetchall()
         active_rows = db.execute(
             "select node_id,count(*) from instances where node_id=any(%s) and status='active' group by node_id",
@@ -1269,8 +1272,9 @@ def refresh_node_traffic():
                         continue
                     old_rx, old_tx, old_sample = previous
                     elapsed = (sampled - old_sample).total_seconds() if old_sample else 0
-                    up = (tx - old_tx) / elapsed if 0 < elapsed <= 90 and tx >= old_tx else None
-                    down = (rx - old_rx) / elapsed if 0 < elapsed <= 90 and rx >= old_rx else None
+                    max_sample_gap = TRAFFIC_SAMPLE_INTERVAL_SECONDS * 3
+                    up = (tx - old_tx) / elapsed if 0 < elapsed <= max_sample_gap and tx >= old_tx else None
+                    down = (rx - old_rx) / elapsed if 0 < elapsed <= max_sample_gap and rx >= old_rx else None
                     db.execute(
                         """update instances set traffic_rx=%s,traffic_tx=%s,traffic_sampled_at=%s,
                            traffic_upload_rate=%s,traffic_download_rate=%s where id=%s""",
@@ -1295,7 +1299,7 @@ def traffic_loop():
             refresh_node_traffic()
         except Exception:
             logging.exception("Traffic collection loop failed")
-        threading.Event().wait(15)
+        threading.Event().wait(TRAFFIC_SAMPLE_INTERVAL_SECONDS)
 
 
 MIGRATION_MAX_ATTEMPTS = 4
@@ -1886,7 +1890,8 @@ class Handler(BaseHTTPRequestHandler):
                 with db_lock:
                     rows = db.execute(
                         """select id,traffic_rx,traffic_tx,traffic_upload_rate,traffic_download_rate
-                           from instances where status='active' and traffic_sampled_at > now() - interval '60 seconds'"""
+                           from instances where status='active' and traffic_sampled_at > now() - (%s * interval '1 second')""",
+                        (TRAFFIC_SAMPLE_INTERVAL_SECONDS * 2,),
                     ).fetchall()
             except psycopg.Error:
                 return self.send_json(503, {"error": "traffic samples unavailable"})
