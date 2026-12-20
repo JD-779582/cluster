@@ -16,6 +16,7 @@ from payment_gateway import (
     calculate_payment_total,
     load_settings,
     PaymentGatewayRejected,
+    PaymentRequestTimedOut,
     save_settings,
     sign_content,
     sign_v1,
@@ -182,6 +183,26 @@ class PaymentGatewayTests(unittest.TestCase):
             )
 
         self.assertNotIn("private-merchant-secret", str(rejected.exception))
+
+    @patch("payment_gateway.urlopen", side_effect=TimeoutError("The read operation timed out"))
+    def test_gateway_timeout_is_distinguished_from_a_definitive_decline(self, _mocked_urlopen):
+        settings = {
+            "enabled": True,
+            "gateway_url": "https://pay.example.test",
+            "merchant_id": "merchant-7",
+            "epay_version": "v1",
+            "merchant_key": "secret-value",
+        }
+
+        with self.assertRaisesRegex(PaymentRequestTimedOut, "订单状态待确认"):
+            create_payment(
+                settings,
+                {"order_no": "d" * 32, "kind_label": "开通卡密", "kind": "activation", "days": 30, "amount": 45},
+                "wxpay",
+                "198.51.100.1",
+                "https://panel.example.test/payments/epay/notify",
+                "https://panel.example.test/payments/return",
+            )
 
 
 if __name__ == "__main__":

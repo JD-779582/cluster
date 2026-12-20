@@ -176,6 +176,55 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
                 with app.db_lock, app.db.transaction():
                     app.db.execute("delete from payment_orders where order_no=%s", (order_no,))
 
+    def test_gateway_timeout_keeps_order_pending_and_sends_customer_to_status_page(self):
+        app = self.controller
+        body = b"kind=activation&method=wxpay"
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/buy"
+        request.rfile = io.BytesIO(body)
+        request.headers = {"Content-Length": str(len(body))}
+        request.response_headers = {}
+        request.response = None
+        request.client_ip = lambda: "198.51.100.10"
+        request.send_response = lambda status: setattr(request, "status", status)
+        request.send_header = lambda name, value: request.response_headers.__setitem__(name, value)
+        request.end_headers = lambda: None
+        request.wfile = io.BytesIO()
+
+        with unittest.mock.patch.object(app, "PAYMENT_TEST_MODE", False), unittest.mock.patch.object(
+            app, "PAYMENT_SETTINGS", {
+                "enabled": True,
+                "gateway_url": "https://pay.example.test",
+                "merchant_id": "test-merchant",
+                "epay_version": "v1",
+                "merchant_key": "test-key",
+                "activation_price": "45.00",
+                "renewal_price": "40.00",
+                "fee_percent": "0.00",
+                "fee_fixed": "0.00",
+                "request_timeout_seconds": "30",
+            },
+        ), unittest.mock.patch.object(
+            app, "PUBLIC_URL", "https://panel.example.test",
+        ), unittest.mock.patch.object(
+            app, "create_payment", side_effect=app.PaymentRequestTimedOut("易支付响应超时，订单状态待确认"),
+        ):
+            app.Handler.do_POST(request)
+
+        self.assertEqual(request.status, 303)
+        self.assertIn("/payments/return?out_trade_no=", request.response_headers["Location"])
+        order_no = request.response_headers["Location"].split("out_trade_no=", 1)[1]
+        try:
+            with app.db_lock:
+                order = app.db.execute(
+                    "select status,failure_reason,amount from payment_orders where order_no=%s",
+                    (order_no,),
+                ).fetchone()
+            self.assertEqual(order, ("pending", "gateway_timeout", Decimal("45.00")))
+        finally:
+            with app.db_lock, app.db.transaction():
+                app.db.execute("delete from payment_orders where order_no=%s", (order_no,))
+
     def test_shared_connection_survives_sequential_controller_queries(self):
         app = self.controller
 

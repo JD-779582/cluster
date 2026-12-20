@@ -33,6 +33,7 @@ from card_codes import (
 from payment_gateway import (
     DEFAULT_SETTINGS as DEFAULT_PAYMENT_SETTINGS,
     PaymentGatewayRejected,
+    PaymentRequestTimedOut,
     absolute_callback_urls,
     calculate_payment_total,
     callback_parameters,
@@ -1725,21 +1726,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_page(page("buy", "订单编号无效", error=True), 400)
             with db_lock:
                 row = db.execute(
-                    """select p.order_no,p.kind,p.days,p.base_amount,p.fee_amount,p.amount,p.status,l.code_encrypted,p.payment_qr_payload
+                    """select p.order_no,p.kind,p.days,p.base_amount,p.fee_amount,p.amount,p.status,p.failure_reason,l.code_encrypted,p.payment_qr_payload
                        from payment_orders p left join licenses l on l.id=p.fulfilled_license_id
                        where p.order_no=%s""",
                     (order_no,),
                 ).fetchone()
             if not row:
                 return self.send_page(page("buy", "没有找到该支付订单", error=True), 404)
-            code = decrypt_card_code(row[7]) if row[7] else ""
-            if row[7] and not code:
+            code = decrypt_card_code(row[8]) if row[8] else ""
+            if row[8] and not code:
                 logging.error("Could not decrypt paid card for payment order %s", order_no)
             order = {
                 "order_no": row[0], "kind": row[1], "kind_label": "开通卡密" if row[1] == "activation" else "续费卡密",
-                "days": row[2], "base_amount": row[3], "fee_amount": row[4], "amount": row[5], "status": row[6],
+                "days": row[2], "base_amount": row[3], "fee_amount": row[4], "amount": row[5],
+                "status": row[6], "failure_reason": row[7],
             }
-            qr_svg = qr_svg_data(row[8]) if row[8] and row[6] == "pending" else ""
+            qr_svg = qr_svg_data(row[9]) if row[9] and row[6] == "pending" else ""
             return self.send_page(payment_order_page(order, code, qr_svg=qr_svg))
         if request_path == "/payments/epay/notify":
             parameters = callback_parameters(parse_qs(urlsplit(self.path).query))
@@ -1990,6 +1992,7 @@ class Handler(BaseHTTPRequestHandler):
                     "renewal_price": form.get("renewal_price", ["45.00"])[0].strip(),
                     "fee_percent": form.get("fee_percent", [previous.get("fee_percent", "0.00")])[0].strip(),
                     "fee_fixed": form.get("fee_fixed", [previous.get("fee_fixed", "0.00")])[0].strip(),
+                    "request_timeout_seconds": form.get("request_timeout_seconds", [previous.get("request_timeout_seconds", "30")])[0].strip(),
                 }
                 if any(len(settings[field]) > 16384 for field in ("merchant_key", "private_key", "platform_public_key")):
                     return self.send_admin_page("支付密钥内容过长", 400)
@@ -2007,6 +2010,10 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("固定手续费须为 0–100000 元")
                     settings["fee_percent"] = f"{fee_percent:.2f}"
                     settings["fee_fixed"] = f"{fee_fixed:.2f}"
+                    request_timeout = int(settings["request_timeout_seconds"])
+                    if not 5 <= request_timeout <= 120:
+                        raise ValueError("易支付请求超时须为 5–120 秒")
+                    settings["request_timeout_seconds"] = str(request_timeout)
                     if settings["enabled"]:
                         settings = validate_payment_settings(settings)
                         if urlsplit(PUBLIC_URL).scheme != "https":
@@ -2389,7 +2396,20 @@ class Handler(BaseHTTPRequestHandler):
                 gateway_request_started = True
                 gateway_result = create_payment(
                     settings, order, method, self.client_ip(), notify_url, return_url,
+                    timeout=int(settings.get("request_timeout_seconds", "30")),
                 )
+            except PaymentRequestTimedOut as error:
+                logging.warning("Epay order %s timed out awaiting gateway response: %s", order_no, error)
+                with db_lock:
+                    db.execute(
+                        "update payment_orders set failure_reason=%s where order_no=%s and status='pending'",
+                        ("gateway_timeout", order_no),
+                    )
+                self.send_response(303)
+                self.send_header("Location", f"/payments/return?out_trade_no={order_no}")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
             except (RuntimeError, ValueError, OSError, urllib.error.URLError, psycopg.Error) as error:
                 logging.exception("Could not create Epay order %s", order_no)
                 if not gateway_request_started or isinstance(error, PaymentGatewayRejected):

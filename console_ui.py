@@ -347,6 +347,8 @@ def payment_order_page(order, code="", error="", qr_svg="", auto_refresh=True, t
             result = f'<section class="payment-pending">{qr}<p class="helper">支付平台确认后，页面会自动更新。请勿重复付款。</p></section>{refresh_script}'
     elif error:
         result = f'<p class="notice alert" role="alert">{escape(error)}</p>'
+    if status == "pending" and order.get("failure_reason") == "gateway_timeout":
+        result += '<p class="notice warning" role="status">易支付响应超时，暂时无法确认订单是否已创建。页面会检查支付回调，请先勿重复付款。</p>'
     if order.get("base_amount") is not None and Decimal(str(order.get("base_amount", 0))) > 0:
         summary = (
             f"服务 ¥{float(order['base_amount']):.2f} + 手续费 ¥{float(order.get('fee_amount', 0)):.2f} "
@@ -814,6 +816,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
     renewal_price = escape(str(payment_config.get("renewal_price", "45.00")), quote=True)
     fee_percent = escape(str(payment_config.get("fee_percent", "0.00")), quote=True)
     fee_fixed = escape(str(payment_config.get("fee_fixed", "0.00")), quote=True)
+    request_timeout = escape(str(payment_config.get("request_timeout_seconds", "30")), quote=True)
     notify_url = escape(public_url.rstrip("/") + "/payments/epay/notify", quote=True)
     return_url = escape(public_url.rstrip("/") + "/payments/return", quote=True)
     payment_warning = (
@@ -855,6 +858,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
           <label>续费卡密价格（30 天，CNY）<input type="number" name="renewal_price" min="0.01" max="100000" step="0.01" value="{renewal_price}" required></label>
           <label>手续费比例（%）<input type="number" name="fee_percent" min="0" max="100" step="0.01" value="{fee_percent}" required></label>
           <label>固定手续费（CNY）<input type="number" name="fee_fixed" min="0" max="100000" step="0.01" value="{fee_fixed}" required></label>
+          <label>易支付请求超时（秒）<input type="number" name="request_timeout_seconds" min="5" max="120" step="1" value="{request_timeout}" required></label>
           <label class="payment-secret-field">v1 商户密钥<input type="password" name="merchant_key" autocomplete="new-password" placeholder="{escape(merchant_key_hint, quote=True)}"></label>
           <label class="payment-secret-field">v2 商户私钥<textarea name="private_key" rows="4" autocomplete="off" placeholder="{escape(private_key_hint, quote=True)}"></textarea></label>
           <label class="payment-secret-field">v2 平台公钥<textarea name="platform_public_key" rows="4" autocomplete="off" placeholder="{escape(platform_key_hint, quote=True)}"></textarea></label>

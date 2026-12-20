@@ -31,11 +31,16 @@ DEFAULT_SETTINGS = {
     "renewal_price": "45.00",
     "fee_percent": "0.00",
     "fee_fixed": "0.00",
+    "request_timeout_seconds": "30",
 }
 
 
 class PaymentGatewayRejected(RuntimeError):
     """The gateway explicitly declined an order request."""
+
+
+class PaymentRequestTimedOut(RuntimeError):
+    """The gateway may have created an order, but its response did not arrive."""
 
 
 def load_settings(path):
@@ -110,6 +115,12 @@ def validate_settings(settings):
         raise ValueError("手续费比例须为 0–100%")
     if not fee_fixed.is_finite() or not Decimal("0") <= fee_fixed <= Decimal("100000"):
         raise ValueError("固定手续费须为 0–100000 元")
+    try:
+        request_timeout = int(settings.get("request_timeout_seconds", "30"))
+    except (TypeError, ValueError) as error:
+        raise ValueError("易支付请求超时须为 5–120 秒") from error
+    if not 5 <= request_timeout <= 120:
+        raise ValueError("易支付请求超时须为 5–120 秒")
     return {
         **settings,
         "enabled": bool(settings.get("enabled")),
@@ -118,6 +129,7 @@ def validate_settings(settings):
         "epay_version": version,
         "fee_percent": f"{fee_percent:.2f}",
         "fee_fixed": f"{fee_fixed:.2f}",
+        "request_timeout_seconds": str(request_timeout),
     }
 
 
@@ -244,10 +256,14 @@ def create_payment(settings, order, method, client_ip, notify_url, return_url, t
             pass
         error_type = PaymentGatewayRejected if 400 <= error.code < 500 else RuntimeError
         raise error_type(f"易支付网关返回 HTTP {error.code}{detail}") from error
+    except (TimeoutError, http.client.HTTPException) as error:
+        if isinstance(error, TimeoutError):
+            raise PaymentRequestTimedOut("易支付响应超时，订单状态待确认") from error
+        raise RuntimeError(f"易支付 HTTP 协议异常：{str(error)[:120]}") from error
     except URLError as error:
         reason = str(getattr(error, "reason", "连接失败"))[:120]
         raise RuntimeError(f"无法连接易支付网关：{reason}") from error
-    except (TimeoutError, OSError, http.client.HTTPException) as error:
+    except OSError as error:
         raise RuntimeError(f"易支付请求异常：{str(error)[:120]}") from error
     except UnicodeDecodeError as error:
         raise RuntimeError("易支付响应不是 UTF-8 文本") from error
