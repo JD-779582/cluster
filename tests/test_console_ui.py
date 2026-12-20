@@ -128,7 +128,7 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("支付完成", page)
         self.assertIn("CRE30AB-AAAA-BBBB-CCCC", page)
         self.assertIn('data-copy="payment-code"', page)
-        self.assertIn("返回卡密续期", page)
+        self.assertIn("前往开通雷达", page)
         self.assertIn("手续费 ¥1.00", page)
 
     def test_redeem_page_renders_safe_node_choices_and_live_rate_labels(self):
@@ -433,36 +433,12 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("服务器地址:端口", page)
         self.assertNotIn('class="customer-sidebar"', page)
         self.assertIn("依次选择节点", page)
-        self.assertIn('href="/renew"', page)
+        self.assertNotIn('href="/renew"', page)
+        self.assertIn('href="/renew/pay"', page)
         self.assertNotIn('href="/admin"', page)
         self.assertIn('>开通雷达</a>', page)
-        self.assertIn('>续期雷达</a>', page)
-
-        renewal_page = customer_page("renew", "", (), False)
-        self.assertIn('<a href="/renew" aria-current="page">续期雷达</a>', renewal_page)
-        self.assertIn('name="action" value="lookup_instance"', renewal_page)
-        self.assertIn("查找续期实例", renewal_page)
-        self.assertNotIn('name="renewal_code"', renewal_page)
-
-        selected_instance_page = customer_page(
-            "renew", "", (), False,
-            renewal_instance={
-                "id": "instance-123", "node_name": "香港1", "address": "hk1.example.test:24000",
-                "expires_at": "2027-01-01T00:00:00+00:00", "status": "active",
-            },
-            activation_code="CRE30AA-AAAA-BBBB-CCCC",
-        )
-        self.assertIn('class="renewal-instance-card"', selected_instance_page)
-        self.assertIn("hk1.example.test:24000", selected_instance_page)
-        self.assertIn('name="renewal_code"', selected_instance_page)
-        self.assertIn('name="activation_code" value="CRE30AA-AAAA-BBBB-CCCC"', selected_instance_page)
-        self.assertIn('name="action" value="confirm_renewal"', selected_instance_page)
-        self.assertIn('id="renewal-preview"', selected_instance_page)
-        self.assertIn('data-original-expiry="2027-01-01T00:00:00+00:00"', selected_instance_page)
-        self.assertIn("已识别 1 张", selected_instance_page)
-        self.assertIn("验证卡密并续期", selected_instance_page)
-        self.assertIn("原到期", selected_instance_page)
-        self.assertIn("新到期", selected_instance_page)
+        self.assertIn('>在线续期</a>', page)
+        self.assertNotIn('name="renewal_code"', page)
 
     def test_activation_license_list_shows_full_codes_controls_and_no_action_dash(self):
         page = admin_page(

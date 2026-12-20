@@ -526,42 +526,30 @@ class ControllerApiTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "无效或尚未开通"):
                 app.renewal_instance_details("CRE30AA-AAAA-BBBB-CCCC")
 
-    def test_public_renewal_lookup_renders_verified_instance_without_extending(self):
+    def test_public_renew_route_redirects_to_online_renewal(self):
         app = self.controller
-        request = app.Handler.__new__(app.Handler)
-        request.path = "/renew"
-        raw = b"action=lookup_instance&activation_code=CRE30AA-AAAA-BBBB-CCCC"
-        request.rfile = io.BytesIO(raw)
-        request.headers = {"Content-Length": str(len(raw))}
-        request.send_page = lambda body, status=200, headers=None: setattr(request, "response", (body, status))
-        instance = {"id": "instance-id", "address": "hk1.example.test:24000", "status": "active"}
-        with unittest.mock.patch.object(app, "renewal_instance_details", return_value=instance) as lookup, \
-             unittest.mock.patch.object(app, "page", return_value="renewal-preview") as render, \
-             unittest.mock.patch.object(app, "extend_instance") as extend:
-            app.Handler.do_POST(request)
-        lookup.assert_called_once_with("CRE30AA-AAAA-BBBB-CCCC")
-        render.assert_called_once_with("renew", renewal_instance=instance, activation_code="CRE30AA-AAAA-BBBB-CCCC")
-        extend.assert_not_called()
-        self.assertEqual(request.response, ("renewal-preview", 200))
+        get_request = app.Handler.__new__(app.Handler)
+        get_request.path = "/renew"
+        get_request.response_headers = {}
+        get_request.send_response = lambda status: setattr(get_request, "status", status)
+        get_request.send_header = lambda key, value: get_request.response_headers.__setitem__(key, value)
+        get_request.end_headers = lambda: None
+        app.Handler.do_GET(get_request)
+        self.assertEqual(get_request.status, 303)
+        self.assertEqual(get_request.response_headers["Location"], "/renew/pay")
 
-    def test_failed_public_renewal_keeps_verified_instance_for_retry(self):
-        app = self.controller
-        request = app.Handler.__new__(app.Handler)
-        request.path = "/renew"
-        raw = b"action=confirm_renewal&activation_code=CRE30AA-AAAA-BBBB-CCCC&renewal_code=REN30AA-AAAA-BBBB-CCCC"
-        request.rfile = io.BytesIO(raw)
-        request.headers = {"Content-Length": str(len(raw))}
-        request.send_page = lambda body, status=200, headers=None: setattr(request, "response", (body, status))
-        instance = {"id": "instance-id", "address": "hk1.example.test:24000", "status": "active"}
-        with unittest.mock.patch.object(app, "extend_instance", side_effect=ValueError("续期卡密无效")), \
-             unittest.mock.patch.object(app, "renewal_instance_details", return_value=instance), \
-             unittest.mock.patch.object(app, "page", return_value="renewal-retry") as render:
-            app.Handler.do_POST(request)
-        render.assert_called_once_with(
-            "renew", "续期卡密无效", error=True,
-            renewal_instance=instance, activation_code="CRE30AA-AAAA-BBBB-CCCC",
-        )
-        self.assertEqual(request.response, ("renewal-retry", 400))
+        post_request = app.Handler.__new__(app.Handler)
+        post_request.path = "/renew"
+        raw = b"activation_code=CRE30AA-AAAA-BBBB-CCCC&renewal_code=REN30AA-AAAA-BBBB-CCCC"
+        post_request.rfile = io.BytesIO(raw)
+        post_request.headers = {"Content-Length": str(len(raw))}
+        post_request.response_headers = {}
+        post_request.send_response = lambda status: setattr(post_request, "status", status)
+        post_request.send_header = lambda key, value: post_request.response_headers.__setitem__(key, value)
+        post_request.end_headers = lambda: None
+        app.Handler.do_POST(post_request)
+        self.assertEqual(post_request.status, 303)
+        self.assertEqual(post_request.response_headers["Location"], "/renew/pay")
 
     def test_heartbeat_requires_token_and_updates_instance_count(self):
         app = self.controller

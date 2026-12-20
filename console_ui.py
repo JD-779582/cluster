@@ -189,7 +189,7 @@ def redeem_node_picker(nodes):
     </section>"""
 
 
-def customer_page(mode, message, results, error, node_options=(), renewal_instance=None, activation_code="", admin_login_path="/admin", return_to="/admin"):
+def customer_page(mode, message, results, error, node_options=(), activation_code="", admin_login_path="/admin", return_to="/admin"):
     if mode == "login":
         title = "管理员登录"
         return document(title, f"""<main class="auth-shell">
@@ -219,37 +219,28 @@ def customer_page(mode, message, results, error, node_options=(), renewal_instan
           <p class="auth-footnote">仅供授权管理员使用</p>
         </main>""")
 
-    renewing = mode == "renew"
     available_node_count = len(node_options)
-    title = "续期雷达" if renewing else "开通雷达"
-    route = "/renew" if renewing else "/redeem"
-    if renewing:
-        fields = renewal_fields(renewal_instance, activation_code)
-    else:
-        fields = f"""
-          <div class="redeem-layout">
-            {redeem_node_picker(node_options)}
-            <section class="redeem-code-panel" aria-labelledby="redeem-code-heading">
-              <header class="flow-heading">
-                <span class="flow-step">步骤 2</span>
-                <div><h2 id="redeem-code-heading">输入开通卡密</h2><p class="helper" id="code-help">支持多张卡密，每行一张</p></div>
-              </header>
-              <label for="redeem-codes">卡密</label>
-              <textarea id="redeem-codes" name="codes" rows="5" autocomplete="off" spellcheck="false" placeholder="每行输入一张卡密" required aria-describedby="code-help"></textarea>
-              <small class="input-meta" id="redeem-code-meta">已输入 0 行 · 有效 0 张</small>
-              <button>验证并开通</button>
-            </section>
-          </div>"""
-    current_open = ' aria-current="page"' if not renewing else ""
-    current_renew = ' aria-current="page"' if renewing else ""
-    return document(title, f"""<div class="customer-app-shell">
+    fields = f"""
+      <div class="redeem-layout">
+        {redeem_node_picker(node_options)}
+        <section class="redeem-code-panel" aria-labelledby="redeem-code-heading">
+          <header class="flow-heading">
+            <span class="flow-step">步骤 2</span>
+            <div><h2 id="redeem-code-heading">输入开通卡密</h2><p class="helper" id="code-help">支持多张卡密，每行一张</p></div>
+          </header>
+          <label for="redeem-codes">卡密</label>
+          <textarea id="redeem-codes" name="codes" rows="5" autocomplete="off" spellcheck="false" placeholder="每行输入一张卡密" required aria-describedby="code-help"></textarea>
+          <small class="input-meta" id="redeem-code-meta">已输入 0 行 · 有效 0 张</small>
+          <button>验证并开通</button>
+        </section>
+      </div>"""
+    return document("开通雷达", f"""<div class="customer-app-shell">
       <header class="customer-topbar">
         <div class="customer-topbar-inner">
           <a class="brand brand-link" href="/"><span class="brand-mark" aria-hidden="true"></span><span>云汐雷达 Yunsea</span></a>
           <span class="customer-brand-note">共享雷达接入服务</span>
           <nav class="customer-switch" aria-label="服务类型">
-            <a href="/"{current_open}>开通雷达</a>
-            <a href="/renew"{current_renew}>续期雷达</a>
+            <a href="/" aria-current="page">开通雷达</a>
             <a href="/renew/pay">在线续期</a>
           </nav>
         </div>
@@ -258,28 +249,28 @@ def customer_page(mode, message, results, error, node_options=(), renewal_instan
         <section class="customer-intro" aria-label="服务说明">
           <div class="customer-page-heading">
             <div>
-              <p class="customer-overline">{"节点接入 / 开通" if not renewing else "服务管理 / 续期"}</p>
-              <h1>{title}</h1>
-              <p>{"依次选择节点，再提交卡密获取连接地址" if not renewing else "先确认要续期的实例，再输入续期卡密"}</p>
+              <p class="customer-overline">节点接入 / 开通</p>
+              <h1>开通雷达</h1>
+              <p>依次选择节点，再提交卡密获取连接地址</p>
             </div>
           </div>
           <ol class="customer-steps" aria-label="操作步骤">
-            {('<li><span>01</span><strong>选择节点</strong></li><li><span>02</span><strong>输入卡密</strong></li><li><span>03</span><strong>获取连接地址</strong></li>' if not renewing else '<li><span>01</span><strong>确认续期实例</strong></li><li><span>02</span><strong>输入续期卡密</strong></li><li><span>03</span><strong>确认续期</strong></li>')}
+            <li><span>01</span><strong>选择节点</strong></li><li><span>02</span><strong>输入卡密</strong></li><li><span>03</span><strong>获取连接地址</strong></li>
           </ol>
         </section>
         {notice(message, error)}
         {result_cards(results)}
-        <form class="customer-form{' renewal-form' if renewing else ' redeem-form'}" method='post' action='{route}'>
+        <form class="customer-form redeem-form" method='post' action='/redeem'>
           {fields}
         </form>
-        {'''<section class="customer-output-guide" aria-label="兑换后获得的连接信息">
+        <section class="customer-output-guide" aria-label="兑换后获得的连接信息">
           <p>兑换成功后显示</p>
           <dl>
             <div><dt>服务器地址</dt><dd>域名或 IP</dd></div>
             <div><dt>端口</dt><dd>服务端口</dd></div>
             <div><dt>雷达地址</dt><dd>服务器地址:端口</dd></div>
           </dl>
-        </section>''' if not renewing and not results else ''}
+        </section>
       </main>
     </div>""")
 
@@ -293,7 +284,7 @@ def payment_shop_page(message="", error=False, settings=None, activation_code=""
         if test_mode else
         '<p class="payment-availability"><span class="state good">在线支付可用</span>付款成功后自动延长实例有效期。</p>'
         if enabled else
-        '<p class="payment-availability"><span class="state warn">在线支付暂未开放</span>可使用续费卡密续期。</p>'
+        '<p class="payment-availability"><span class="state warn">在线支付暂未开放</span>请联系管理员办理续期。</p>'
     )
     disabled = "" if enabled else " disabled"
     renewal_fee, renewal_total = calculate_payment_total(
@@ -303,7 +294,7 @@ def payment_shop_page(message="", error=False, settings=None, activation_code=""
       <header class="customer-topbar"><div class="customer-topbar-inner">
         <a class="brand brand-link" href="/"><span class="brand-mark" aria-hidden="true"></span><span>云汐雷达 Yunsea</span></a>
         <span class="customer-brand-note">共享雷达接入服务</span>
-        <nav class="customer-switch" aria-label="服务类型"><a href="/">开通雷达</a><a href="/renew">卡密续期</a><a href="/renew/pay" aria-current="page">在线续期</a></nav>
+        <nav class="customer-switch" aria-label="服务类型"><a href="/">开通雷达</a><a href="/renew/pay" aria-current="page">在线续期</a></nav>
       </div></header>
       <main class="customer-main payment-shop renewal-checkout">
         <section class="customer-intro"><p class="customer-overline">雷达服务 / 在线续期</p><h1>在线续期雷达</h1><p>验证开通卡密后直接延长对应实例，无需兑换续费卡密。</p></section>
@@ -335,9 +326,11 @@ def payment_order_page(order, code="", error="", qr_svg="", auto_refresh=True, t
     payment_method = payment_method or order.get("method", "")
     if is_paid:
         if renewal_payment:
-            result = f'''<section class="payment-delivery payment-renewal-complete"><p class="payment-success-mark">续期已完成</p><p>该实例的到期时间已延长 {int(order.get('days', 30))} 天。</p><dl><div><dt>雷达地址</dt><dd class="mono">{escape(str(order.get('address') or '—'))}</dd></div><div><dt>新到期时间</dt><dd>{escape(display_time(order.get('expires_at')))}</dd></div></dl><a class="button" href="/renew">返回续期页面</a></section>'''
+            result = f'''<section class="payment-delivery payment-renewal-complete"><p class="payment-success-mark">续期已完成</p><p>该实例的到期时间已延长 {int(order.get('days', 30))} 天。</p><dl><div><dt>雷达地址</dt><dd class="mono">{escape(str(order.get('address') or '—'))}</dd></div><div><dt>新到期时间</dt><dd>{escape(display_time(order.get('expires_at')))}</dd></div></dl><a class="button" href="/renew/pay">继续续期</a></section>'''
         elif code:
-            result = f'''<section class="payment-delivery"><p>卡密已生成，请复制保存。</p><code class="mono" id="payment-code">{escape(code)}</code><button type="button" class="secondary copy" data-copy="payment-code">复制卡密</button><a class="button" href="/renew">返回卡密续期</a></section>'''
+            next_path = "/" if order.get("kind") == "activation" else "/renew/pay"
+            next_label = "前往开通雷达" if order.get("kind") == "activation" else "在线续期"
+            result = f'''<section class="payment-delivery"><p>卡密已生成，请复制保存。</p><code class="mono" id="payment-code">{escape(code)}</code><button type="button" class="secondary copy" data-copy="payment-code">复制卡密</button><a class="button" href="{next_path}">{next_label}</a></section>'''
         else:
             result = '<section class="payment-delivery"><p class="payment-success-mark">支付已完成</p><p>订单关联的交付内容暂不可读取，请联系管理员并提供订单编号。</p></section>'
     elif status == "pending":
@@ -388,43 +381,6 @@ def payment_order_page(order, code="", error="", qr_svg="", auto_refresh=True, t
         <p class="helper"><a href="/renew/pay">返回在线续期</a>　<a href="/">开通雷达</a></p>
       </main>
     </div>""")
-
-
-def renewal_fields(instance=None, activation_code=""):
-    if not instance:
-        return f"""<section class="renewal-step-card" aria-labelledby="renew-instance-heading">
-          <header class="flow-heading"><span class="flow-step">步骤 1</span><div><h2 id="renew-instance-heading">查找续期实例</h2><p class="helper">使用原开通卡密验证归属，只显示该卡密关联的实例</p></div></header>
-          <label>原开通卡密<input name="activation_code" value="{escape(activation_code, quote=True)}" autocomplete="off" spellcheck="false" placeholder="CRE30XX-XXXX-XXXX-XXXX" required></label>
-          <button class="secondary" type="submit" name="action" value="lookup_instance">查询实例</button>
-        </section>"""
-
-    state_label = {"active": "运行中", "paused": "已暂停", "expired": "已到期"}.get(instance.get("status"), "状态待确认")
-    raw_expiry = str(instance.get("expires_at") or "")
-    expiry = display_time(raw_expiry) if raw_expiry else "—"
-    return f"""<input type="hidden" name="activation_code" value="{escape(activation_code, quote=True)}">
-      <section class="renewal-step-card" aria-labelledby="renew-instance-heading">
-        <header class="flow-heading"><span class="flow-step">步骤 1</span><div><h2 id="renew-instance-heading">确认续期实例</h2><p class="helper">已通过原开通卡密找到对应服务</p></div><a class="secondary button" href="/renew">重新选择</a></header>
-        <article class="renewal-instance-card">
-          <div><span>雷达实例</span><strong>{escape(instance.get('node_name') or '雷达节点')}</strong><code class="mono">{escape(instance.get('id') or '')[:12]}</code></div>
-          <div><span>连接地址</span><strong class="mono renewal-address">{escape(instance.get('address') or '—')}</strong></div>
-          <div><span>当前状态</span><strong class="state good">{state_label}</strong></div>
-          <div><span>当前到期时间</span><strong class="mono renewal-expiry">{escape(expiry)}</strong></div>
-        </article>
-      </section>
-      <section class="renewal-step-card" aria-labelledby="renew-code-heading">
-        <header class="flow-heading"><span class="flow-step">步骤 2</span><div><h2 id="renew-code-heading">输入续期卡密</h2><p class="helper">卡密内含续期天数，验证通过后立即延长有效期</p></div></header>
-        <label>续期卡密<input name="renewal_code" autocomplete="off" spellcheck="false" placeholder="REN30XX-XXXX-XXXX-XXXX" required></label>
-        <section class="renewal-preview" id="renewal-preview" data-original-expiry="{escape(raw_expiry, quote=True)}" data-instance-status="{escape(str(instance.get('status') or ''), quote=True)}" aria-live="polite">
-          <div class="renewal-preview-heading"><strong>续期预览</strong><span id="renewal-preview-state">等待输入续期卡密</span></div>
-          <dl>
-            <div><dt>卡密识别</dt><dd id="renewal-preview-days">—</dd></div>
-            <div><dt>原到期</dt><dd class="mono">{escape(expiry)}</dd></div>
-            <div><dt>新到期</dt><dd id="renewal-preview-expiry" class="mono">输入卡密后计算</dd></div>
-          </dl>
-          <p class="renewal-preview-help" id="renewal-preview-help">最终有效期以服务器验证结果为准。</p>
-        </section>
-        <button class="btn-primary" type="submit" name="action" value="confirm_renewal">验证卡密并续期</button>
-      </section>"""
 
 
 ADMIN_PAGE_SUFFIXES = {
@@ -1104,49 +1060,6 @@ if (cardFormatPreview) {
   form.addEventListener('input', updateCardFormat);
   form.addEventListener('change', updateCardFormat);
   updateCardFormat();
-}
-
-const renewalPreview = document.querySelector('#renewal-preview');
-if (renewalPreview) {
-  const renewalInput = document.querySelector('input[name=renewal_code]');
-  const daysOutput = document.querySelector('#renewal-preview-days');
-  const expiryOutput = document.querySelector('#renewal-preview-expiry');
-  const stateOutput = document.querySelector('#renewal-preview-state');
-  const helpOutput = document.querySelector('#renewal-preview-help');
-  const pad = value => String(value).padStart(2, '0');
-  const formatShanghai = value => {
-    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-    }).formatToParts(value).map(item => [item.type, item.value]));
-    return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
-  };
-  const cardDays = value => {
-    const firstGroup = value.trim().toUpperCase().split('-')[0] || '';
-    if (!firstGroup.startsWith('REN') || firstGroup.length !== 7) return null;
-    const digits = firstGroup.slice(3).match(/^\\d+/)?.[0];
-    const days = Number(digits);
-    return Number.isInteger(days) && days >= 1 && days <= 3650 ? days : null;
-  };
-  const updateRenewalPreview = () => {
-    const days = cardDays(renewalInput.value);
-    if (!days) {
-      daysOutput.textContent = '—';
-      expiryOutput.textContent = '输入卡密后计算';
-      stateOutput.textContent = renewalInput.value.trim() ? '格式待确认' : '等待输入续期卡密';
-      helpOutput.textContent = '续期卡密格式为 REN 开头，最终有效期以服务器验证结果为准。';
-      return;
-    }
-    const original = new Date(renewalPreview.dataset.originalExpiry);
-    const now = new Date();
-    const base = Number.isNaN(original.getTime()) || original <= now ? now : original;
-    daysOutput.textContent = `已识别 1 张 · +${days} 天`;
-    expiryOutput.textContent = formatShanghai(new Date(base.getTime() + days * 86400000));
-    stateOutput.textContent = '可提交验证';
-    helpOutput.textContent = '预览按当前有效期计算，过期实例按当前时间计算。';
-  };
-  renewalInput.addEventListener('input', updateRenewalPreview);
-  updateRenewalPreview();
 }
 
 const redeemCodes = document.querySelector('#redeem-codes');

@@ -608,7 +608,7 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
                 with app.db_lock:
                     app.db.execute("delete from licenses where code_hash=any(%s)", (hashes,))
 
-    def test_renewal_adds_days_and_consumes_renewal_license_once(self):
+    def test_legacy_public_card_renewal_redirects_without_changing_instance(self):
         app = self.controller
         suffix = uuid.uuid4().hex
         activation_code = "pg-renew-activation-" + suffix
@@ -642,18 +642,16 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
         try:
             first = submit_renewal()
             self.assertEqual(first.status, 303)
-            token = first.response_headers["Location"].removeprefix("/redeem-result/")
-            mode, results = app.REDEEM_RESULTS[token]
-            self.assertEqual(mode, "renew")
-            self.assertEqual(results[0].address, "radar.example.test:21455")
+            self.assertEqual(first.response_headers["Location"], "/renew/pay")
             with app.db_lock:
                 expiry_row = app.db.execute("select expires_at from instances where id=%s", (instance_id,)).fetchone()
                 renewal_state = app.db.execute("select status from licenses where id=%s", (renewal_id,)).fetchone()
-            self.assertEqual(datetime.fromisoformat(expiry_row[0]), original_expiry.replace(microsecond=0) + timedelta(days=14))
-            self.assertEqual(renewal_state, ("used",))
+            self.assertEqual(datetime.fromisoformat(expiry_row[0]), original_expiry.replace(microsecond=0))
+            self.assertEqual(renewal_state, ("new",))
 
             second = submit_renewal()
-            self.assertEqual(second.status, 400)
+            self.assertEqual(second.status, 303)
+            self.assertEqual(second.response_headers["Location"], "/renew/pay")
             with app.db_lock:
                 after_retry = app.db.execute("select expires_at from instances where id=%s", (instance_id,)).fetchone()
             self.assertEqual(after_retry, expiry_row)

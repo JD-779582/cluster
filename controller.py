@@ -1538,7 +1538,7 @@ def provision_loop():
         threading.Event().wait(5)
 
 
-def page(mode="redeem", message="", csrf_token="", results=(), error=False, enrollment_error=None, view="overview", renewal_instance=None, activation_code="", admin_login_path=None, pending_admin_login_path=None, return_to=None):
+def page(mode="redeem", message="", csrf_token="", results=(), error=False, enrollment_error=None, view="overview", activation_code="", admin_login_path=None, pending_admin_login_path=None, return_to=None):
     login_path = admin_login_path or ADMIN_LOGIN_PATH
     pending_login_path = ADMIN_PENDING_LOGIN_PATH if pending_admin_login_path is None else pending_admin_login_path
     if mode != "admin":
@@ -1547,14 +1547,14 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
         if mode == "buy":
             public_config = public_payment_settings(payment_settings)
             public_config["test_mode"] = PAYMENT_TEST_MODE
-            return payment_shop_page(message, error, public_config)
+            return payment_shop_page(message, error, public_config, activation_code)
         node_options = ()
         if mode == "redeem":
             try:
                 node_options = redeem_node_options()
             except Exception:
                 logging.exception("Could not render current redeem node options")
-        return customer_page(mode, message, results, error, node_options, renewal_instance, activation_code, login_path, return_to or login_path)
+        return customer_page(mode, message, results, error, node_options, activation_code, login_path, return_to or login_path)
 
     nodes = node_rows()
     with db_lock:
@@ -1866,8 +1866,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_page(page("redeem", "兑换结果已失效，可用原卡密重新查询", error=True), 404)
             mode, results = saved_result
             return self.send_page(page(mode, results=results))
-        if self.path == "/renew":
-            return self.send_page(page("renew"))
         request_path = urlsplit(self.path).path
         admin_view = admin_route_views().get(request_path)
         if admin_view:
@@ -1882,6 +1880,12 @@ class Handler(BaseHTTPRequestHandler):
             with session_lock:
                 csrf_token = sessions.get(token, "")
             return self.send_page(page("admin", notice, csrf_token, view=admin_view))
+        if request_path == "/renew":
+            self.send_response(303)
+            self.send_header("Location", "/renew/pay")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         if request_path == "/admin" or request_path.startswith("/admin/"):
             return self.send_page("Not found", 404)
         if request_path.startswith(ADMIN_LOGIN_PATH.rstrip("/") + "/"):
@@ -2541,40 +2545,24 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         admin_renew_path = admin_route_views().get(request_path) == "renewal"
-        if request_path == "/renew" or admin_renew_path:
-            admin_renewal = admin_renew_path
-            if admin_renewal and not self.csrf_valid(form):
+        if request_path == "/renew":
+            self.send_response(303)
+            self.send_header("Location", "/renew/pay")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        if admin_renew_path:
+            if not self.csrf_valid(form):
                 return self.send_admin_page("安全校验失败，请刷新页面后重试", 403)
             activation_code = form.get("activation_code", [""])[0].strip()
-            renewal_code = form.get("renewal_code", [""])[0].strip()
-            if not admin_renewal and form.get("action", [""])[0] == "lookup_instance":
-                try:
-                    instance = renewal_instance_details(activation_code)
-                    return self.send_page(page("renew", renewal_instance=instance, activation_code=activation_code))
-                except ValueError as error:
-                    return self.send_page(page("renew", str(error), error=True, activation_code=activation_code), 400)
             try:
-                if admin_renewal:
-                    days = int(form.get("days", ["0"])[0])
-                    if not 1 <= days <= 3650:
-                        raise ValueError("请输入 1 到 3650 天的续期期限")
-                    address, expiry, days = extend_instance_by_code(activation_code, days)
-                else:
-                    address, expiry, days = extend_instance(activation_code, None, renewal_code)
-                if admin_renewal:
-                    return self.redirect_admin(f"已为 {address} 续期 {days} 天")
-                return self.redirect_result("renew", [AccessResult("续期成功", address, expiry)])
+                days = int(form.get("days", ["0"])[0])
+                if not 1 <= days <= 3650:
+                    raise ValueError("请输入 1 到 3650 天的续期期限")
+                address, expiry, days = extend_instance_by_code(activation_code, days)
+                return self.redirect_admin(f"已为 {address} 续期 {days} 天")
             except ValueError as error:
-                if admin_renewal:
-                    return self.send_admin_page(str(error), 400)
-                try:
-                    renewal_instance = renewal_instance_details(activation_code)
-                except ValueError:
-                    renewal_instance = None
-                return self.send_page(
-                    page("renew", str(error), error=True, renewal_instance=renewal_instance, activation_code=activation_code),
-                    400,
-                )
+                return self.send_admin_page(str(error), 400)
 
         if self.path == "/redeem":
             output = []
