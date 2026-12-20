@@ -1,9 +1,78 @@
 import unittest
 
-from console_ui import admin_page, customer_page
+from console_ui import admin_page, customer_page, payment_order_page, payment_shop_page
 
 
 class CustomerPageTests(unittest.TestCase):
+    def test_payment_admin_page_shows_epay_callback_and_never_renders_secret(self):
+        page = admin_page(
+            nodes=[], node_counts={}, licenses=[], license_counts={"new": 0},
+            is_healthy=lambda node: False, csrf_token="csrf", message="", error=False,
+            view="payments",
+            payment_config={
+                "enabled": True, "gateway_url": "https://pay.example.test", "merchant_id": "merchant-1",
+                "epay_version": "v1", "merchant_key": "do-not-render-this", "has_merchant_key": True,
+                "activation_price": "45.00", "renewal_price": "40.00",
+            },
+            public_url="https://panel.example.test",
+        )
+
+        self.assertIn("支付管理", page)
+        self.assertIn("https://panel.example.test/payments/epay/notify", page)
+        self.assertIn("https://panel.example.test/payments/return", page)
+        self.assertIn('value="save_payment_settings"', page)
+        self.assertIn("merchant-1", page)
+        self.assertNotIn("do-not-render-this", page)
+
+    def test_payment_shop_keeps_card_redemption_and_disables_unconfigured_checkout(self):
+        page = payment_shop_page(settings={"enabled": False, "test_mode": True, "activation_price": "45.00", "renewal_price": "45.00"})
+
+        self.assertIn("本地模拟付款", page)
+        self.assertIn("不会扣款", page)
+        self.assertIn('name="kind" value="activation"', page)
+        self.assertIn('name="kind" value="renewal"', page)
+        self.assertIn("¥45.00", page)
+        self.assertNotIn('name="method" required disabled', page)
+        self.assertIn("创建模拟订单", page)
+        self.assertIn("action=\"/buy\"", page)
+        self.assertNotIn("管理员登录", page)
+
+        live_page = payment_shop_page(settings={"enabled": False, "test_mode": False})
+        self.assertIn('name="method" required disabled', live_page)
+        self.assertNotIn("模拟付款成功", live_page)
+
+    def test_payment_order_page_offers_local_simulation_only_when_requested(self):
+        order = {
+            "order_no": "a" * 32,
+            "kind": "activation",
+            "kind_label": "开通卡密",
+            "days": 30,
+            "amount": 45,
+            "status": "pending",
+        }
+
+        live_page = payment_order_page(order)
+        test_page = payment_order_page(order, test_mode=True)
+
+        self.assertNotIn("模拟付款成功", live_page)
+        self.assertIn("模拟付款成功", test_page)
+        self.assertIn("action=\"/payments/test/confirm\"", test_page)
+
+    def test_payment_order_result_displays_card_after_callback_fulfills_order(self):
+        page = payment_order_page({
+            "order_no": "a" * 32,
+            "kind": "activation",
+            "kind_label": "开通卡密",
+            "days": 30,
+            "amount": 45,
+            "status": "fulfilled",
+        }, "CRE30AB-AAAA-BBBB-CCCC")
+
+        self.assertIn("支付完成", page)
+        self.assertIn("CRE30AB-AAAA-BBBB-CCCC", page)
+        self.assertIn('data-copy="payment-code"', page)
+        self.assertIn("前往开通雷达", page)
+
     def test_redeem_page_renders_safe_node_choices_and_live_rate_labels(self):
         page = customer_page(
             "redeem",

@@ -15,6 +15,7 @@ from pathlib import Path
 CLUSTER_DIR = Path(__file__).resolve().parents[1]
 RUN_POSTGRES_TESTS = os.environ.get("NEXORADAR_PG_INTEGRATION") == "1"
 from card_codes import decrypt as card_decrypt
+from payment_gateway import sign_v1
 
 
 @unittest.skipUnless(RUN_POSTGRES_TESTS, "set NEXORADAR_PG_INTEGRATION=1 with PostgreSQL available")
@@ -33,6 +34,105 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
         if hasattr(cls, "controller"):
             cls.controller.db.close()
             sys.modules.pop("cluster_controller_postgres_tested", None)
+
+    def test_epay_callback_checks_amount_and_duplicate_callback_issues_one_card(self):
+        app = self.controller
+        suffix = uuid.uuid4().hex
+        order_no = suffix
+        trade_no = "trade-" + suffix
+        license_id = None
+        now = app.now_utc()
+        settings = {
+            "enabled": False,
+            "epay_version": "v1",
+            "merchant_id": "test-merchant",
+            "merchant_key": "integration-merchant-secret",
+        }
+        with app.db_lock, app.db.transaction():
+            app.db.execute(
+                """insert into payment_orders(order_no,provider,kind,days,amount,currency,method,status,created_at)
+                   values(%s,'epay','activation',30,45.00,'CNY','alipay','pending',%s)""",
+                (order_no, now),
+            )
+
+        def callback(amount):
+            values = {
+                "pid": "test-merchant",
+                "out_trade_no": order_no,
+                "trade_no": trade_no,
+                "trade_status": "TRADE_SUCCESS",
+                "money": amount,
+                "type": "alipay",
+                "sign_type": "MD5",
+            }
+            values["sign"] = sign_v1(values, settings["merchant_key"])
+            return values
+
+        try:
+            with unittest.mock.patch.object(app, "PAYMENT_SETTINGS", settings):
+                with self.assertRaisesRegex(ValueError, "amount does not match"):
+                    app.settle_epay_callback(callback("44.00"))
+                self.assertEqual(app.settle_epay_callback(callback("45.00")), "success")
+                self.assertEqual(app.settle_epay_callback(callback("45.00")), "success")
+            with app.db_lock:
+                order = app.db.execute(
+                    "select status,provider_trade_no,fulfilled_license_id from payment_orders where order_no=%s",
+                    (order_no,),
+                ).fetchone()
+                license_rows = app.db.execute(
+                    "select id,code_encrypted from licenses where id=%s",
+                    (order[2],),
+                ).fetchall()
+            self.assertEqual(order[:2], ("fulfilled", trade_no))
+            self.assertEqual(len(license_rows), 1)
+            license_id, encrypted_code = license_rows[0]
+            self.assertTrue(card_decrypt(encrypted_code).startswith("CRE30"))
+            self.assertEqual(app.find_license(card_decrypt(encrypted_code), "activation")[0], license_id)
+        finally:
+            with app.db_lock, app.db.transaction():
+                app.db.execute("delete from audit_logs where target_id=%s", (order_no,))
+                app.db.execute("delete from payment_orders where order_no=%s", (order_no,))
+                if license_id:
+                    app.db.execute("delete from licenses where id=%s", (license_id,))
+
+    def test_local_test_payment_issues_one_card_and_is_disabled_by_default(self):
+        app = self.controller
+        suffix = uuid.uuid4().hex
+        order_no = suffix
+        license_id = None
+        now = app.now_utc()
+        with app.db_lock, app.db.transaction():
+            app.db.execute(
+                """insert into payment_orders(order_no,provider,kind,days,amount,currency,method,status,created_at)
+                   values(%s,'test','renewal',30,45.00,'CNY','alipay','pending',%s)""",
+                (order_no, now),
+            )
+
+        try:
+            with self.assertRaisesRegex(ValueError, "未启用"):
+                app.settle_test_payment(order_no)
+            with unittest.mock.patch.object(app, "PAYMENT_TEST_MODE", True):
+                self.assertEqual(app.settle_test_payment(order_no), "success")
+                self.assertEqual(app.settle_test_payment(order_no), "success")
+            with app.db_lock:
+                order = app.db.execute(
+                    "select status,provider_trade_no,fulfilled_license_id from payment_orders where order_no=%s",
+                    (order_no,),
+                ).fetchone()
+                license_rows = app.db.execute(
+                    "select id,code_encrypted from licenses where id=%s",
+                    (order[2],),
+                ).fetchall()
+            self.assertEqual(order[:2], ("fulfilled", "local-test-" + order_no))
+            self.assertEqual(len(license_rows), 1)
+            license_id, encrypted_code = license_rows[0]
+            self.assertTrue(card_decrypt(encrypted_code).startswith("REN30"))
+        finally:
+            with app.db_lock, app.db.transaction():
+                app.db.execute("delete from audit_logs where target_id=%s", (order_no,))
+                app.db.execute("delete from payment_orders where order_no=%s", (order_no,))
+                if license_id:
+                    app.db.execute("delete from licenses where id=%s", (license_id,))
 
     def test_shared_connection_survives_sequential_controller_queries(self):
         app = self.controller

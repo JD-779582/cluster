@@ -109,7 +109,11 @@ def exchange(port, method, path, form=None, cookie=None):
     with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=15)) as connection:
         connection.request(method, path, None if form is None else urlencode(form), headers)
         response = connection.getresponse()
-        return response.status, dict(response.getheaders()), response.read().decode()
+        response_headers = {}
+        for name, value in response.getheaders():
+            if name not in response_headers or name.lower() != "set-cookie":
+                response_headers[name] = value
+        return response.status, response_headers, response.read().decode()
 
 
 @unittest.skipUnless(os.environ.get("NEXORADAR_PG_INTEGRATION") == "1", "requires an isolated PostgreSQL database")

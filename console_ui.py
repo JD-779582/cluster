@@ -246,6 +246,7 @@ def customer_page(mode, message, results, error, node_options=(), renewal_instan
           <nav class="customer-switch" aria-label="服务类型">
             <a href="/"{current_open}>开通雷达</a>
             <a href="/renew"{current_renew}>续期雷达</a>
+            <a href="/buy">购买卡密</a>
           </nav>
         </div>
       </header>
@@ -275,6 +276,75 @@ def customer_page(mode, message, results, error, node_options=(), renewal_instan
             <div><dt>雷达地址</dt><dd>服务器地址:端口</dd></div>
           </dl>
         </section>''' if not renewing and not results else ''}
+      </main>
+    </div>""")
+
+
+def payment_shop_page(message="", error=False, settings=None):
+    settings = settings or {}
+    test_mode = bool(settings.get("test_mode"))
+    enabled = test_mode or bool(settings.get("enabled"))
+    availability = (
+        '<p class="payment-availability"><span class="state warn">本地模拟付款</span>不会扣款，仅用于测试订单和卡密发放。</p>'
+        if test_mode else
+        '<p class="payment-availability"><span class="state good">在线支付可用</span>付款成功后自动生成卡密。</p>'
+        if enabled else
+        '<p class="payment-availability"><span class="state warn">在线支付暂未开放</span>可返回开通页或续期页使用已有卡密。</p>'
+    )
+    disabled = "" if enabled else " disabled"
+    return document("购买卡密", f"""<div class="customer-app-shell">
+      <header class="customer-topbar"><div class="customer-topbar-inner">
+        <a class="brand brand-link" href="/"><span class="brand-mark" aria-hidden="true"></span><span>云汐雷达 Yunsea</span></a>
+        <span class="customer-brand-note">共享雷达接入服务</span>
+        <nav class="customer-switch" aria-label="服务类型"><a href="/">开通雷达</a><a href="/renew">续期雷达</a><a href="/buy" aria-current="page">购买卡密</a></nav>
+      </div></header>
+      <main class="customer-main payment-shop">
+        <section class="customer-intro"><p class="customer-overline">卡密购买</p><h1>购买雷达服务卡密</h1><p>选择卡密用途并完成付款，支付确认后会在此显示卡密。</p></section>
+        {notice(message, error)}
+        {availability}
+        <form class="payment-order-form" method="post" action="/buy">
+          <fieldset><legend>选择卡密</legend>
+            <label class="payment-choice"><input type="radio" name="kind" value="activation" checked><span><strong>开通卡密</strong><small>用于创建新的雷达实例 · 30 天</small></span><b>¥{escape(str(settings.get('activation_price', '45.00')))}</b></label>
+            <label class="payment-choice"><input type="radio" name="kind" value="renewal"><span><strong>续费卡密</strong><small>用于延长已有雷达实例 · 30 天</small></span><b>¥{escape(str(settings.get('renewal_price', '45.00')))}</b></label>
+          </fieldset>
+          <label class="payment-method-label">支付方式
+            <select name="method" required{disabled}><option value="alipay">支付宝</option><option value="wxpay">微信支付</option></select>
+          </label>
+          <button type="submit" class="payment-submit"{disabled}>{'创建模拟订单' if test_mode else '创建订单并前往付款'}</button>
+          <p class="helper">请在订单返回页面领取卡密，再前往开通或续期页面使用。卡密仅显示给持有订单链接的访问者。</p>
+        </form>
+      </main>
+    </div>""")
+
+
+def payment_order_page(order, code="", error="", qr_svg="", auto_refresh=True, test_mode=False):
+    status_labels = {"pending": "等待支付确认", "fulfilled": "支付完成", "failed": "订单失败", "expired": "订单已过期"}
+    status = str(order.get("status", "pending"))
+    is_paid = status == "fulfilled" and bool(code)
+    result = ""
+    if is_paid:
+        destination = "/" if order.get("kind") == "activation" else "/renew"
+        label = "前往开通雷达" if order.get("kind") == "activation" else "前往续期雷达"
+        result = f'''<section class="payment-delivery"><p>卡密已生成，请复制保存。</p><code class="mono" id="payment-code">{escape(code)}</code><button type="button" class="secondary copy" data-copy="payment-code">复制卡密</button><a class="button" href="{destination}">{label}</a></section>'''
+    elif status == "pending":
+        qr = f'<img class="payment-qr" src="data:image/svg+xml;base64,{qr_svg}" alt="易支付二维码">' if qr_svg else ""
+        refresh_script = '<script>window.setTimeout(function(){window.location.reload()},5000)</script>' if auto_refresh else ""
+        if test_mode:
+            result = f'''<section class="payment-pending"><p class="payment-test-notice">本地测试模式，不会产生真实扣款。</p>
+              <form method="post" action="/payments/test/confirm"><input type="hidden" name="order_no" value="{escape(str(order.get('order_no', '')), quote=True)}"><button type="submit">模拟付款成功</button></form>
+            </section>'''
+        else:
+            result = f'<section class="payment-pending">{qr}<p class="helper">支付平台确认后，页面会自动更新。请勿重复付款。</p></section>{refresh_script}'
+    elif error:
+        result = f'<p class="notice alert" role="alert">{escape(error)}</p>'
+    return document("支付结果", f"""<div class="customer-app-shell">
+      <header class="customer-topbar"><div class="customer-topbar-inner"><a class="brand brand-link" href="/"><span class="brand-mark" aria-hidden="true"></span><span>云汐雷达 Yunsea</span></a><span class="customer-brand-note">支付订单</span></div></header>
+      <main class="customer-main payment-order-result">
+        <p class="customer-overline">订单 {escape(str(order.get('order_no', '')))}</p>
+        <h1>{'支付完成' if is_paid else escape(status_labels.get(status, '订单状态'))}</h1>
+        <p class="payment-order-summary">{escape(str(order.get('kind_label', '雷达服务')))} · {int(order.get('days', 30))} 天 · ¥{float(order.get('amount', 0)):.2f}</p>
+        {result}
+        <p class="helper"><a href="/buy">返回购买卡密</a>　<a href="/">开通兑换</a></p>
       </main>
     </div>""")
 
@@ -326,6 +396,7 @@ ADMIN_PAGE_SUFFIXES = {
     "migrations": "/migrations",
     "renewal": "/renew",
     "security": "/security",
+    "payments": "/payments",
 }
 
 
@@ -349,7 +420,7 @@ def table(title, headings, rows, empty, table_class="", table_id=""):
       <table{id_attribute} class="{table_class}"><thead><tr>{headers}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>"""
 
 
-def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error=None, migrations=(), view="overview", admin_login_path="/admin", pending_admin_login_path=""):
+def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error=None, migrations=(), view="overview", admin_login_path="/admin", pending_admin_login_path="", payment_config=None, payment_orders=(), public_url=""):
     if view not in ADMIN_PAGE_PATHS:
         view = "overview"
     page_routes = admin_page_paths(admin_login_path)
@@ -717,6 +788,62 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         <div class="form-actions"><button>保存待生效入口</button><p class="helper">以 / 开头，后接 5–64 位英文字母、数字、连字符或下划线。{f'待生效：{escape(pending_admin_login_path)}，退出后切换。' if pending_admin_login_path else '保存后当前入口保持有效，退出登录时切换。'}</p></div>
       </form>"""
 
+    payment_config = payment_config or {}
+    gateway_url = escape(str(payment_config.get("gateway_url", "")), quote=True)
+    merchant_id = escape(str(payment_config.get("merchant_id", "")), quote=True)
+    epay_version = str(payment_config.get("epay_version", "v1"))
+    enabled_checked = " checked" if payment_config.get("enabled") else ""
+    activation_price = escape(str(payment_config.get("activation_price", "45.00")), quote=True)
+    renewal_price = escape(str(payment_config.get("renewal_price", "45.00")), quote=True)
+    notify_url = escape(public_url.rstrip("/") + "/payments/epay/notify", quote=True)
+    return_url = escape(public_url.rstrip("/") + "/payments/return", quote=True)
+    payment_warning = (
+        '<p class="notice alert">当前 PUBLIC_URL 不是 HTTPS 公网入口。易支付平台必须能够访问异步通知地址，WSL 本机地址通常不能接收真实支付回调。</p>'
+        if not public_url.startswith("https://") else ""
+    )
+    order_status_labels = {"pending": "待支付", "fulfilled": "已完成", "failed": "失败", "expired": "已过期"}
+    payment_rows = []
+    for order_no, kind, days, amount, method, status, trade_no, created_at, paid_at in payment_orders:
+        payment_rows.append(f"""<tr>
+          <th scope="row" class="mono" data-label="订单号">{escape(str(order_no))}</th>
+          <td data-label="商品">{"开通" if kind == "activation" else "续费"}卡密 · {int(days)} 天</td>
+          <td class="mono" data-label="金额">¥{float(amount):.2f}</td>
+          <td data-label="渠道">易支付 · {"支付宝" if method == "alipay" else "微信"}</td>
+          <td data-label="状态"><span class="state {'good' if status == 'fulfilled' else 'warn' if status == 'pending' else 'bad'}">{escape(order_status_labels.get(status, str(status)))}</span></td>
+          <td class="mono" data-label="支付流水">{escape(str(trade_no or "—"))}</td>
+          <td data-label="创建时间">{escape(display_time(str(created_at)))}</td>
+        </tr>""")
+    payments_table = table("最近支付订单", ("订单号", "商品", "金额", "渠道", "状态", "支付流水", "创建时间"), payment_rows, "暂无支付订单", "payment-order-table", "payment-order-table")
+    version_options = "".join(
+        f'<option value="{version}"{" selected" if version == epay_version else ""}>{version.upper()}</option>'
+        for version in ("v1", "v2")
+    )
+    merchant_key_hint = "已保存，留空则保留当前密钥" if payment_config.get("has_merchant_key") else "粘贴易支付商户密钥"
+    private_key_hint = "已保存，留空则保留当前私钥" if payment_config.get("has_private_key") else "粘贴 RSA 商户私钥 PEM"
+    platform_key_hint = "已保存，留空则保留当前公钥" if payment_config.get("has_platform_public_key") else "粘贴 RSA 平台公钥 PEM"
+    payments_content = f"""
+      <div class="page-heading"><div><p class="eyebrow">收款与订单</p><h1>支付管理</h1><p class="page-description">配置易支付、设置 30 天开通与续费卡密价格，并查看付款记录</p></div><a class="secondary button" href="{page_routes['payments']}">刷新数据</a></div>
+      {notice(message, error)}
+      {payment_warning}
+      <form class="panel payment-settings-form" method="post" action="/admin">{csrf}
+        <input type="hidden" name="action" value="save_payment_settings">
+        <div class="table-toolbar"><div><h2>易支付配置</h2><span class="helper">密钥只写入控制器的受限权限数据卷，不会回显</span></div><label class="payment-enable"><input type="checkbox" name="enabled" value="1"{enabled_checked}> 启用在线付款</label></div>
+        <div class="form-grid payment-provider-grid">
+          <label>网关地址<input type="url" name="gateway_url" value="{gateway_url}" placeholder="https://pay.example.com"></label>
+          <label>商户号<input name="merchant_id" value="{merchant_id}" autocomplete="off"></label>
+          <label>易支付接口版本<select name="epay_version">{version_options}</select></label>
+          <label>开通卡密价格（30 天，CNY）<input type="number" name="activation_price" min="0.01" max="100000" step="0.01" value="{activation_price}" required></label>
+          <label>续费卡密价格（30 天，CNY）<input type="number" name="renewal_price" min="0.01" max="100000" step="0.01" value="{renewal_price}" required></label>
+          <label class="payment-secret-field">v1 商户密钥<input type="password" name="merchant_key" autocomplete="new-password" placeholder="{escape(merchant_key_hint, quote=True)}"></label>
+          <label class="payment-secret-field">v2 商户私钥<textarea name="private_key" rows="4" autocomplete="off" placeholder="{escape(private_key_hint, quote=True)}"></textarea></label>
+          <label class="payment-secret-field">v2 平台公钥<textarea name="platform_public_key" rows="4" autocomplete="off" placeholder="{escape(platform_key_hint, quote=True)}"></textarea></label>
+          <label>异步通知地址<input class="mono" readonly value="{notify_url}"></label>
+          <label>同步返回地址<input class="mono" readonly value="{return_url}"></label>
+        </div>
+        <div class="form-actions"><button>保存支付配置</button><p class="helper">本页先启用 30 天卡密套餐。付款回调验签、商户号和金额通过后才会生成卡密。</p></div>
+      </form>
+      <section class="panel data-section"><div class="table-toolbar"><div><h2>最近支付订单</h2><span class="helper">最近 {len(payment_orders)} 笔</span></div></div>{payments_table}</section>"""
+
     page_content = {
         "overview": overview_content,
         "nodes": nodes_content,
@@ -727,6 +854,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         "migrations": migrations_content,
         "renewal": renewal_content,
         "security": security_content,
+        "payments": payments_content,
     }[view]
     page_titles = {
         "overview": "运行总览",
@@ -738,13 +866,14 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         "migrations": "迁移任务",
         "renewal": "续期实例",
         "security": "账户安全",
+        "payments": "支付管理",
     }
     nav_groups = (
         ("工作区", (("overview", "运行总览"),)),
         ("基础设施", (("nodes", "雷达节点"), ("enroll", "接入节点"))),
         ("卡密管理", (("cards", "生成卡密"), ("licenses", "开通卡密"), ("renewal-cards", "续费卡密"))),
         ("实例运营", (("renewal", "续期实例"), ("migrations", "迁移任务"))),
-        ("系统", (("security", "账户安全"),)),
+        ("系统", (("payments", "支付管理"), ("security", "账户安全"))),
     )
     nav = "".join(
         f'<section class="nav-group"><p class="sidebar-label">{group_label}</p><nav aria-label="{group_label}">' +
@@ -771,7 +900,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
     breadcrumb_sections = {
         "overview": "工作区", "nodes": "基础设施", "enroll": "基础设施",
         "cards": "卡密管理", "licenses": "卡密管理", "renewal-cards": "卡密管理",
-        "migrations": "实例运营", "renewal": "实例运营", "security": "系统",
+        "migrations": "实例运营", "renewal": "实例运营", "security": "系统", "payments": "系统",
     }
     rendered_page = document("集群控制台", f"""
     <div class="console">

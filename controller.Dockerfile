@@ -5,7 +5,7 @@ WORKDIR /app
 COPY requirements.txt ./requirements.txt
 ARG PIP_INDEX_URL=https://pypi.org/simple
 RUN pip install --no-cache-dir -r requirements.txt
-COPY controller.py node_agent.py install-node.sh scheduling.py card_codes.py migrate_single_node.py migrate_plaintext_cards.py ./
+COPY controller.py node_agent.py install-node.sh scheduling.py card_codes.py payment_gateway.py migrate_single_node.py migrate_plaintext_cards.py ./
 COPY console_ui.py console.css ./
 COPY .dockerignore ./
 COPY controller.Dockerfile ./

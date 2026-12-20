@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 import psycopg
@@ -29,10 +30,22 @@ from card_codes import (
     generate as generate_card_code,
     prefix as card_prefix,
 )
+from payment_gateway import (
+    DEFAULT_SETTINGS as DEFAULT_PAYMENT_SETTINGS,
+    absolute_callback_urls,
+    callback_parameters,
+    create_payment,
+    load_settings as load_payment_settings,
+    public_settings as public_payment_settings,
+    qr_svg_data,
+    save_settings as save_payment_settings,
+    validate_settings as validate_payment_settings,
+    verify_callback as verify_epay_callback,
+)
 from argon2 import PasswordHasher, extract_parameters
 from argon2.exceptions import InvalidHashError, VerificationError
 from argon2.low_level import Type
-from console_ui import LICENSE_STATUS, AccessResult, admin_page, customer_page
+from console_ui import LICENSE_STATUS, AccessResult, admin_page, customer_page, payment_order_page, payment_shop_page
 from scheduling import available_nodes, select_node
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
@@ -68,6 +81,7 @@ ADMIN_ROUTE_SUFFIXES = {
     "migrations": "/migrations",
     "renewal": "/renew",
     "security": "/security",
+    "payments": "/payments",
 }
 
 
@@ -280,6 +294,18 @@ create table if not exists enrollment_tokens (
     cursor.execute("""create unique index if not exists jobs_one_migration_per_instance_idx on jobs(instance_id)
         where job_type='migrate' and status in ('pending','running','cleanup','needs_attention')""")
     cursor.execute("""create table if not exists audit_logs (id bigserial primary key, actor text not null, action text not null, target_type text, target_id text, payload jsonb not null default '{}'::jsonb, created_at timestamptz not null default now())""")
+    cursor.execute("""
+create table if not exists payment_orders (
+  order_no text primary key, provider text not null default 'epay', kind text not null,
+  days integer not null, amount numeric(12,2) not null, currency text not null default 'CNY',
+  method text not null, status text not null default 'pending', provider_trade_no text unique,
+  payment_url text not null default '', payment_qr_payload text not null default '', fulfilled_license_id text references licenses(id),
+  failure_reason text not null default '', created_at timestamptz not null, paid_at timestamptz
+)
+""")
+    cursor.execute("alter table payment_orders add column if not exists payment_qr_payload text not null default ''")
+    cursor.execute("create index if not exists payment_orders_created_idx on payment_orders(created_at desc)")
+    cursor.execute("create index if not exists payment_orders_status_idx on payment_orders(status,created_at)")
 db_lock = threading.Lock()
 
 
@@ -302,6 +328,14 @@ login_lock = threading.Lock()
 login_slots = threading.BoundedSemaphore(4)
 REDEEM_RESULTS = {}
 ADMIN_NOTICES = {}
+PAYMENT_SETTINGS_PATH = os.environ.get("PAYMENT_SETTINGS_FILE", "/data/payment-settings.json")
+PAYMENT_TEST_MODE = os.environ.get("PAYMENT_TEST_MODE", "0").strip() == "1"
+payment_settings_lock = threading.RLock()
+try:
+    PAYMENT_SETTINGS = load_payment_settings(PAYMENT_SETTINGS_PATH)
+except (OSError, ValueError, json.JSONDecodeError):
+    logging.exception("Could not load payment settings")
+    PAYMENT_SETTINGS = dict(DEFAULT_PAYMENT_SETTINGS)
 SECRETS_PATH = os.environ.get("NODE_SECRETS_FILE", "/data/node-secrets.json")
 os.makedirs(os.path.dirname(SECRETS_PATH), exist_ok=True)
 try:
@@ -317,6 +351,75 @@ def save_node_secrets():
         json.dump(NODE_SECRETS, secret_file)
     os.chmod(temporary, 0o600)
     os.replace(temporary, SECRETS_PATH)
+
+
+def fulfill_payment_order(order_no, provider, trade_no, paid_amount=None, paid_method=None):
+    with db_lock, db.transaction():
+        order = db.execute(
+            """select kind,days,amount,method,status,provider_trade_no
+               from payment_orders where order_no=%s and provider=%s for update""",
+            (order_no, provider),
+        ).fetchone()
+        if not order:
+            raise ValueError("payment order not found")
+        kind, days, amount, method, status, stored_trade_no = order
+        if paid_amount is not None and Decimal(str(amount)) != paid_amount:
+            raise ValueError("payment amount does not match order")
+        if paid_method is not None and paid_method != method:
+            raise ValueError("payment method does not match order")
+        if status == "fulfilled":
+            if stored_trade_no == trade_no:
+                return "success"
+            raise ValueError("payment order has already been fulfilled")
+        if status != "pending":
+            raise ValueError("payment order is not payable")
+
+        license_id = secrets.token_hex(16)
+        raw_code = generate_card_code(kind, int(days))
+        created_at = now_utc().isoformat(timespec="seconds")
+        db.execute(
+            """insert into licenses(id,code_hash,code_prefix,code_encrypted,days,kind,status,created_at)
+               values(%s,%s,%s,%s,%s,%s,'new',%s)""",
+            (license_id, card_digest(raw_code), card_prefix(raw_code), encrypt_card_code(raw_code), int(days), kind, created_at),
+        )
+        db.execute(
+            """update payment_orders set status='fulfilled',provider_trade_no=%s,
+               fulfilled_license_id=%s,paid_at=%s,failure_reason='' where order_no=%s""",
+            (trade_no, license_id, now_utc(), order_no),
+        )
+        db.execute(
+            "insert into audit_logs(actor,action,target_type,target_id,payload) values(%s,%s,%s,%s,%s::jsonb)",
+            (provider, "payment_card_issued", "payment_order", order_no, json.dumps({"kind": kind, "days": int(days)})),
+        )
+    return "success"
+
+
+def settle_epay_callback(parameters):
+    with payment_settings_lock:
+        settings = dict(PAYMENT_SETTINGS)
+    if not verify_epay_callback(settings, parameters):
+        raise ValueError("invalid payment callback")
+    if parameters.get("trade_status", "").strip().upper() not in ("TRADE_SUCCESS", "TRADE_FINISHED"):
+        return "success"
+    order_no = parameters.get("out_trade_no", "").strip()
+    trade_no = parameters.get("trade_no", "").strip()
+    if not order_no or not trade_no:
+        raise ValueError("payment callback is missing order identifiers")
+    try:
+        paid_amount = Decimal(parameters.get("money", ""))
+    except InvalidOperation as error:
+        raise ValueError("payment callback amount is invalid") from error
+    if not paid_amount.is_finite() or paid_amount <= 0:
+        raise ValueError("payment callback amount is invalid")
+    return fulfill_payment_order(
+        order_no, "epay", trade_no, paid_amount, parameters.get("type", "").strip().lower(),
+    )
+
+
+def settle_test_payment(order_no):
+    if not PAYMENT_TEST_MODE:
+        raise ValueError("本地模拟付款未启用")
+    return fulfill_payment_order(order_no, "test", "local-test-" + order_no)
 
 
 def now_utc():
@@ -1392,6 +1495,12 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
     login_path = admin_login_path or ADMIN_LOGIN_PATH
     pending_login_path = ADMIN_PENDING_LOGIN_PATH if pending_admin_login_path is None else pending_admin_login_path
     if mode != "admin":
+        with payment_settings_lock:
+            payment_settings = dict(PAYMENT_SETTINGS)
+        if mode == "buy":
+            public_config = public_payment_settings(payment_settings)
+            public_config["test_mode"] = PAYMENT_TEST_MODE
+            return payment_shop_page(message, error, public_config)
         node_options = ()
         if mode == "redeem":
             try:
@@ -1432,7 +1541,11 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
             source_port,target_port,result_message,error_message
             from jobs where job_type='migrate'
             order by (status in ('pending','running','cleanup','needs_attention')) desc,created_at desc limit 50""").fetchall()
-    return admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error, migrations, view, login_path, pending_login_path)
+        payment_orders = db.execute("""select order_no,kind,days,amount,method,status,provider_trade_no,created_at,paid_at
+            from payment_orders order by created_at desc limit 50""").fetchall()
+    with payment_settings_lock:
+        payment_config = public_payment_settings(PAYMENT_SETTINGS)
+    return admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_token, message, error, enrollment_error, migrations, view, login_path, pending_login_path, payment_config, payment_orders, PUBLIC_URL)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1445,6 +1558,15 @@ class Handler(BaseHTTPRequestHandler):
         raw = json.dumps(value).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def send_text(self, body, status=200):
+        raw = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -1551,6 +1673,60 @@ class Handler(BaseHTTPRequestHandler):
                 logging.exception("Could not load public redeem node options")
                 return self.send_json(503, {"error": "node availability is temporarily unavailable"})
         request_path = urlsplit(self.path).path
+        if request_path == "/buy":
+            return self.send_page(page("buy"))
+        if request_path == "/payments/test":
+            if not PAYMENT_TEST_MODE:
+                return self.send_page("Not found", 404)
+            order_no = parse_qs(urlsplit(self.path).query).get("order", [""])[0].strip()
+            if not re.fullmatch(r"[A-Fa-f0-9]{32}", order_no):
+                return self.send_page(page("buy", "测试订单编号无效", error=True), 400)
+            with db_lock:
+                row = db.execute(
+                    """select p.order_no,p.kind,p.days,p.amount,p.status,l.code_encrypted
+                       from payment_orders p left join licenses l on l.id=p.fulfilled_license_id
+                       where p.order_no=%s and p.provider='test'""",
+                    (order_no,),
+                ).fetchone()
+            if not row:
+                return self.send_page(page("buy", "没有找到本地模拟订单", error=True), 404)
+            code = decrypt_card_code(row[5]) if row[5] else ""
+            order = {
+                "order_no": row[0], "kind": row[1], "kind_label": "开通卡密" if row[1] == "activation" else "续费卡密",
+                "days": row[2], "amount": row[3], "status": row[4],
+            }
+            return self.send_page(payment_order_page(order, code, test_mode=True))
+        if request_path == "/payments/return":
+            query = parse_qs(urlsplit(self.path).query)
+            order_no = (query.get("out_trade_no") or query.get("order") or [""])[0].strip()
+            if not re.fullmatch(r"[A-Fa-f0-9]{32}", order_no):
+                return self.send_page(page("buy", "订单编号无效", error=True), 400)
+            with db_lock:
+                row = db.execute(
+                    """select p.order_no,p.kind,p.days,p.amount,p.status,l.code_encrypted,p.payment_qr_payload
+                       from payment_orders p left join licenses l on l.id=p.fulfilled_license_id
+                       where p.order_no=%s""",
+                    (order_no,),
+                ).fetchone()
+            if not row:
+                return self.send_page(page("buy", "没有找到该支付订单", error=True), 404)
+            code = decrypt_card_code(row[5]) if row[5] else ""
+            if row[5] and not code:
+                logging.error("Could not decrypt paid card for payment order %s", order_no)
+            order = {
+                "order_no": row[0], "kind": row[1], "kind_label": "开通卡密" if row[1] == "activation" else "续费卡密",
+                "days": row[2], "amount": row[3], "status": row[4],
+            }
+            qr_svg = qr_svg_data(row[6]) if row[6] and row[4] == "pending" else ""
+            return self.send_page(payment_order_page(order, code, qr_svg=qr_svg))
+        if request_path == "/payments/epay/notify":
+            parameters = callback_parameters(parse_qs(urlsplit(self.path).query))
+            try:
+                acknowledgement = settle_epay_callback(parameters)
+            except ValueError:
+                logging.warning("Rejected invalid Epay GET callback")
+                acknowledgement = "fail"
+            return self.send_text(acknowledgement)
         if request_path in ("/admin/traffic", ADMIN_LOGIN_PATH.rstrip("/") + "/traffic"):
             if not self.is_admin():
                 return self.send_json(403, {"error": "authentication required"})
@@ -1634,7 +1810,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_page(page())
 
     def do_POST(self):
-        global ADMIN_PENDING_LOGIN_PATH
+        global ADMIN_PENDING_LOGIN_PATH, PAYMENT_SETTINGS
         if self.path == "/api/node-heartbeat":
             supplied = self.headers.get("Authorization", "").removeprefix("Bearer ")
             try:
@@ -1712,8 +1888,32 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 logging.exception("Node enrollment failed")
                 return self.send_json(503, {"error":"node enrollment could not be saved"})
-        form = self.read_form()
         request_path = urlsplit(self.path).path
+        if request_path == "/payments/epay/notify":
+            parameters = callback_parameters(self.read_form())
+            try:
+                acknowledgement = settle_epay_callback(parameters)
+            except ValueError:
+                logging.warning("Rejected invalid Epay POST callback")
+                acknowledgement = "fail"
+            return self.send_text(acknowledgement)
+        if request_path == "/payments/test/confirm":
+            if not PAYMENT_TEST_MODE:
+                return self.send_page("Not found", 404)
+            order_no = self.read_form().get("order_no", [""])[0].strip()
+            if not re.fullmatch(r"[A-Fa-f0-9]{32}", order_no):
+                return self.send_page("Invalid test order", 400)
+            try:
+                settle_test_payment(order_no)
+            except ValueError as error:
+                logging.warning("Could not settle local test payment %s: %s", order_no, error)
+                return self.send_page("Test payment could not be completed", 409)
+            self.send_response(303)
+            self.send_header("Location", f"/payments/return?out_trade_no={order_no}")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        form = self.read_form()
         return_to = form.get("return_to", ["/admin"])[0]
         route_views = admin_route_views()
         self.admin_return_path = return_to if return_to in route_views else "/admin"
@@ -1746,6 +1946,41 @@ class Handler(BaseHTTPRequestHandler):
                 if ADMIN_PENDING_LOGIN_PATH:
                     return self.redirect_admin(f"已保存待生效入口：{ADMIN_PENDING_LOGIN_PATH}。退出登录后切换。")
                 return self.redirect_admin(f"当前登录入口保持为：{ADMIN_LOGIN_PATH}")
+            if action == "save_payment_settings":
+                with payment_settings_lock:
+                    previous = dict(PAYMENT_SETTINGS)
+                settings = {
+                    "enabled": "enabled" in form,
+                    "gateway_url": form.get("gateway_url", [""])[0].strip(),
+                    "merchant_id": form.get("merchant_id", [""])[0].strip(),
+                    "epay_version": form.get("epay_version", ["v1"])[0].strip().lower(),
+                    "merchant_key": form.get("merchant_key", [""])[0].strip() or previous.get("merchant_key", ""),
+                    "private_key": form.get("private_key", [""])[0].strip() or previous.get("private_key", ""),
+                    "platform_public_key": form.get("platform_public_key", [""])[0].strip() or previous.get("platform_public_key", ""),
+                    "activation_price": form.get("activation_price", ["45.00"])[0].strip(),
+                    "renewal_price": form.get("renewal_price", ["45.00"])[0].strip(),
+                }
+                if any(len(settings[field]) > 16384 for field in ("merchant_key", "private_key", "platform_public_key")):
+                    return self.send_admin_page("支付密钥内容过长", 400)
+                try:
+                    for price_field in ("activation_price", "renewal_price"):
+                        price = Decimal(settings[price_field])
+                        if not price.is_finite() or not Decimal("0") < price <= Decimal("100000"):
+                            raise ValueError
+                        settings[price_field] = f"{price:.2f}"
+                    if settings["enabled"]:
+                        settings = validate_payment_settings(settings)
+                        if urlsplit(PUBLIC_URL).scheme != "https":
+                            raise ValueError("启用真实支付前，需把 PUBLIC_URL 配置为可公网访问的 HTTPS 域名并转发到此控制器")
+                    elif settings["epay_version"] not in ("v1", "v2"):
+                        raise ValueError("易支付接口版本只能选择 v1 或 v2")
+                    save_payment_settings(PAYMENT_SETTINGS_PATH, settings)
+                except (ValueError, OSError, InvalidOperation) as error:
+                    logging.warning("Payment settings were rejected: %s", error)
+                    return self.send_admin_page(str(error) or "支付套餐价格无效", 400)
+                with payment_settings_lock:
+                    PAYMENT_SETTINGS = settings
+                return self.redirect_admin("易支付配置已保存" + ("，在线付款已启用" if settings["enabled"] else "，在线付款保持关闭"))
             if action == "set_instance_state":
                 paused = form.get("paused", [""])[0]
                 if paused not in ("0", "1"):
@@ -2065,6 +2300,87 @@ class Handler(BaseHTTPRequestHandler):
                     f"cluster_session=; Max-Age=0; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin",
                 ),
             })
+
+        if request_path == "/buy":
+            with payment_settings_lock:
+                settings = dict(PAYMENT_SETTINGS)
+            if not PAYMENT_TEST_MODE and not settings.get("enabled"):
+                return self.send_page(page("buy", "在线支付暂未启用，请使用卡密兑换或联系管理员", error=True), 503)
+            kind = form.get("kind", [""])[0].strip()
+            method = form.get("method", [""])[0].strip().lower()
+            if kind not in ("activation", "renewal") or method not in ("alipay", "wxpay"):
+                return self.send_page(page("buy", "请选择有效的卡密用途和支付方式", error=True), 400)
+            days = 30
+            price_field = "activation_price" if kind == "activation" else "renewal_price"
+            try:
+                amount = Decimal(str(settings[price_field])).quantize(Decimal("0.01"))
+            except (InvalidOperation, ValueError):
+                return self.send_page(page("buy", "套餐价格配置无效，请联系管理员", error=True), 503)
+            order_no = secrets.token_hex(16)
+            created_at = now_utc()
+            if PAYMENT_TEST_MODE:
+                try:
+                    with db_lock, db.transaction():
+                        db.execute(
+                            """insert into payment_orders(order_no,provider,kind,days,amount,currency,method,status,created_at)
+                               values(%s,'test',%s,%s,%s,'CNY',%s,'pending',%s)""",
+                            (order_no, kind, days, amount, method, created_at),
+                        )
+                except psycopg.Error:
+                    logging.exception("Could not create local test payment order %s", order_no)
+                    return self.send_page(page("buy", "无法创建本地模拟订单", error=True), 503)
+                self.send_response(303)
+                self.send_header("Location", f"/payments/test?order={order_no}")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
+            gateway_request_started = False
+            try:
+                with db_lock, db.transaction():
+                    db.execute(
+                        """insert into payment_orders(order_no,provider,kind,days,amount,currency,method,status,created_at)
+                           values(%s,'epay',%s,%s,%s,'CNY',%s,'pending',%s)""",
+                        (order_no, kind, days, amount, method, created_at),
+                    )
+                notify_url, return_url = absolute_callback_urls(PUBLIC_URL)
+                order = {"order_no": order_no, "kind": kind, "kind_label": "开通卡密" if kind == "activation" else "续费卡密", "days": days, "amount": amount}
+                gateway_request_started = True
+                gateway_result = create_payment(
+                    settings, order, method, self.client_ip(), notify_url, return_url,
+                )
+            except (RuntimeError, ValueError, OSError, urllib.error.URLError, psycopg.Error):
+                logging.exception("Could not create Epay order %s", order_no)
+                if not gateway_request_started:
+                    with db_lock:
+                        db.execute(
+                            "update payment_orders set status='failed',failure_reason=%s where order_no=%s and status='pending'",
+                            ("支付网关下单失败", order_no),
+                        )
+                return self.send_page(page("buy", "支付订单创建失败，请稍后重试", error=True), 502)
+            payment_url = gateway_result["payment_url"]
+            qr_payload = gateway_result["qr_payload"]
+            qr_saved = not qr_payload
+            try:
+                with db_lock:
+                    db.execute(
+                        "update payment_orders set payment_url=%s,payment_qr_payload=%s where order_no=%s and status='pending'",
+                        (payment_url, qr_payload, order_no),
+                    )
+                qr_saved = True
+            except psycopg.Error:
+                logging.exception("Could not persist Epay checkout information for order %s", order_no)
+            if qr_payload:
+                if qr_saved:
+                    payment_url = f"/payments/return?out_trade_no={order_no}"
+                else:
+                    order.update({"status": "pending"})
+                    return self.send_page(payment_order_page(order, qr_svg=qr_svg_data(qr_payload), auto_refresh=False), 202)
+            self.send_response(303)
+            self.send_header("Location", payment_url)
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
 
         admin_renew_path = admin_route_views().get(request_path) == "renewal"
         if request_path == "/renew" or admin_renew_path:
