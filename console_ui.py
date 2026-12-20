@@ -394,6 +394,7 @@ ADMIN_PAGE_SUFFIXES = {
     "renewal": "/renew",
     "security": "/security",
     "payments": "/payments",
+    "payment-orders": "/payment-orders",
 }
 
 
@@ -822,7 +823,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
     private_key_hint = "已保存，留空则保留当前私钥" if payment_config.get("has_private_key") else "粘贴 RSA 商户私钥 PEM"
     platform_key_hint = "已保存，留空则保留当前公钥" if payment_config.get("has_platform_public_key") else "粘贴 RSA 平台公钥 PEM"
     payments_content = f"""
-      <div class="page-heading"><div><p class="eyebrow">收款与订单</p><h1>支付管理</h1><p class="page-description">配置易支付、套餐价格和用户承担的手续费，并查看付款记录</p></div><a class="secondary button" href="{page_routes['payments']}">刷新数据</a></div>
+      <div class="page-heading"><div><p class="eyebrow">收款配置</p><h1>支付设置</h1><p class="page-description">配置易支付渠道、在线续期套餐、手续费与回调地址</p></div><a class="secondary button" href="{page_routes['payment-orders']}">查看支付订单</a></div>
       {notice(message, error)}
       {payment_warning}
       <form class="payment-settings-form" method="post" action="/admin">{csrf}
@@ -862,8 +863,22 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
           </details>
         </div>
         <div class="form-actions payment-save-actions"><button>保存支付设置</button><p class="helper">服务价格与手续费会在客户确认付款前分别展示。</p></div>
-      </form>
-      <section class="panel data-section"><div class="table-toolbar"><div><h2>最近支付订单</h2><span class="helper">最近 {len(payment_orders)} 笔</span></div></div>{payments_table}</section>"""
+      </form>"""
+
+    payment_status_counts = {
+        status: sum(1 for order in payment_orders if order[7] == status)
+        for status in ("pending", "fulfilled", "failed", "expired")
+    }
+    payment_orders_content = f"""
+      <div class="page-heading"><div><p class="eyebrow">收款记录</p><h1>支付订单</h1><p class="page-description">最近 {len(payment_orders)} 笔订单状态和网关流水</p></div><div class="payment-order-actions"><a class="secondary button" href="{page_routes['payments']}">支付设置</a><a class="secondary button" href="{page_routes['payment-orders']}">刷新订单</a></div></div>
+      {notice(message, error)}
+      <section class="panel metrics payment-order-metrics" aria-label="订单状态统计">
+        <div><dt>最近订单</dt><dd>{len(payment_orders)}</dd></div>
+        <div><dt>待支付</dt><dd>{payment_status_counts['pending']}</dd></div>
+        <div><dt>已完成</dt><dd>{payment_status_counts['fulfilled']}</dd></div>
+        <div><dt>未完成</dt><dd>{payment_status_counts['failed'] + payment_status_counts['expired']}</dd></div>
+      </section>
+      <section class="panel data-section payment-order-section"><div class="table-toolbar"><div><h2>最近支付订单</h2><span class="helper">最多显示最近 50 笔</span></div></div>{payments_table}</section>"""
 
     page_content = {
         "overview": overview_content,
@@ -876,6 +891,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         "renewal": renewal_content,
         "security": security_content,
         "payments": payments_content,
+        "payment-orders": payment_orders_content,
     }[view]
     page_titles = {
         "overview": "运行总览",
@@ -887,14 +903,15 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         "migrations": "迁移任务",
         "renewal": "续期实例",
         "security": "账户安全",
-        "payments": "支付管理",
+        "payments": "支付设置",
+        "payment-orders": "支付订单",
     }
     nav_groups = (
         ("工作区", (("overview", "运行总览"),)),
         ("基础设施", (("nodes", "雷达节点"), ("enroll", "接入节点"))),
         ("卡密管理", (("cards", "生成卡密"), ("licenses", "开通卡密"), ("renewal-cards", "续费卡密"))),
         ("实例运营", (("renewal", "续期实例"), ("migrations", "迁移任务"))),
-        ("系统", (("payments", "支付管理"), ("security", "账户安全"))),
+        ("系统", (("payments", "支付设置"), ("payment-orders", "支付订单"), ("security", "账户安全"))),
     )
     nav = "".join(
         f'<section class="nav-group"><p class="sidebar-label">{group_label}</p><nav aria-label="{group_label}">' +
@@ -921,7 +938,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
     breadcrumb_sections = {
         "overview": "工作区", "nodes": "基础设施", "enroll": "基础设施",
         "cards": "卡密管理", "licenses": "卡密管理", "renewal-cards": "卡密管理",
-        "migrations": "实例运营", "renewal": "实例运营", "security": "系统", "payments": "系统",
+        "migrations": "实例运营", "renewal": "实例运营", "security": "系统", "payments": "系统", "payment-orders": "系统",
     }
     rendered_page = document("集群控制台", f"""
     <div class="console">

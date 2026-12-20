@@ -21,7 +21,8 @@ class CustomerPageTests(unittest.TestCase):
             public_url="https://panel.example.test",
         )
 
-        self.assertIn("支付管理", page)
+        self.assertIn("支付设置", page)
+        self.assertIn("支付订单", page)
         self.assertIn("https://panel.example.test/payments/epay/notify", page)
         self.assertIn("https://panel.example.test/payments/return", page)
         self.assertIn('value="save_payment_settings"', page)
@@ -29,12 +30,32 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn('name="fee_percent"', page)
         self.assertIn('name="fee_fixed"', page)
         self.assertIn("手续费", page)
-        self.assertIn("wxpay disabled", page)
-        self.assertIn("¥41.50", page)
-        self.assertIn("实例续期 · 30 天", page)
         self.assertIn("payment-settings-grid", page)
+        self.assertNotIn("order-1", page)
+        self.assertNotIn("最近支付订单", page)
         self.assertNotIn('name="activation_price"', page)
         self.assertNotIn("do-not-render-this", page)
+
+    def test_payment_orders_have_a_separate_custom_admin_page(self):
+        page = admin_page(
+            nodes=[], node_counts={}, licenses=[], license_counts={"new": 0},
+            is_healthy=lambda node: False, csrf_token="csrf", message="", error=False,
+            view="payment-orders", admin_login_path="/Yunsea",
+            payment_config={"enabled": True, "gateway_url": "https://pay.example.test", "merchant_id": "merchant-1"},
+            payment_orders=[(
+                "order-1", "renewal", 30, 40, 1.20, 41.50, "wxpay", "pending", "trade-1", "", "2026-12-20T00:00:00+00:00", None, "license-1",
+            )],
+            public_url="https://panel.example.test",
+        )
+
+        self.assertIn("支付订单", page)
+        self.assertIn("实例续期 · 30 天", page)
+        self.assertIn("¥41.50", page)
+        self.assertIn("待支付", page)
+        self.assertIn("trade-1", page)
+        self.assertIn("payment-order-metrics", page)
+        self.assertIn('href="/Yunsea/payments"', page)
+        self.assertNotIn('name="gateway_url"', page)
 
     def test_payment_shop_is_direct_instance_renewal_with_horizontal_payment_cards(self):
         page = payment_shop_page(settings={"enabled": False, "test_mode": True, "renewal_price": "45.00", "fee_percent": "2.00", "fee_fixed": "0.30"})
@@ -333,7 +354,8 @@ class CustomerPageTests(unittest.TestCase):
         for route in (
             "/Yunsea", "/Yunsea/nodes", "/Yunsea/enroll", "/Yunsea/cards",
             "/Yunsea/licenses", "/Yunsea/renewal-cards", "/Yunsea/migrations",
-            "/Yunsea/renew", "/Yunsea/security", "/Yunsea/traffic", "/Yunsea/logout",
+            "/Yunsea/renew", "/Yunsea/payments", "/Yunsea/payment-orders",
+            "/Yunsea/security", "/Yunsea/traffic", "/Yunsea/logout",
         ):
             self.assertIn(route, page)
         self.assertNotIn('href="/admin/nodes"', page)

@@ -85,6 +85,7 @@ ADMIN_ROUTE_SUFFIXES = {
     "renewal": "/renew",
     "security": "/security",
     "payments": "/payments",
+    "payment-orders": "/payment-orders",
 }
 
 

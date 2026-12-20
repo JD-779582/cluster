@@ -1732,6 +1732,9 @@ th small, td small { display: block; margin-top: 4px; }
 .payment-renewal-complete dd { text-align: right; }
 
 .payment-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.payment-order-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.payment-order-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 16px; }
+.payment-order-section .table-toolbar { padding: 18px 20px; }
 .payment-settings-section { min-width: 0; padding: 20px; }
 .payment-section-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
 .payment-section-heading > div { display: grid; gap: 4px; }
@@ -1754,6 +1757,7 @@ th small, td small { display: block; margin-top: 4px; }
   .wechat-payment-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .wechat-scan-panel, .wechat-order-panel { padding: 16px; }
   .payment-settings-grid { grid-template-columns: minmax(0, 1fr); }
+  .payment-order-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .payment-callback-section, .payment-key-section { grid-column: auto; }
   .payment-channel-fields { grid-template-columns: minmax(0, 1fr); }
   .payment-callback-fields, .payment-key-fields { grid-template-columns: minmax(0, 1fr); }
