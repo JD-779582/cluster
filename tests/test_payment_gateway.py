@@ -1,7 +1,10 @@
 import json
 import tempfile
 import unittest
+from decimal import Decimal
+from io import BytesIO
 from pathlib import Path
+from urllib.error import HTTPError
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
@@ -10,7 +13,9 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from payment_gateway import (
     create_payment,
+    calculate_payment_total,
     load_settings,
+    PaymentGatewayRejected,
     save_settings,
     sign_content,
     sign_v1,
@@ -23,6 +28,12 @@ from payment_gateway import (
 
 
 class PaymentGatewayTests(unittest.TestCase):
+    def test_percentage_and_fixed_fee_are_added_with_cent_rounding(self):
+        fee, total = calculate_payment_total("45.00", "2", "0.30")
+
+        self.assertEqual(fee, Decimal("1.20"))
+        self.assertEqual(total, Decimal("46.20"))
+
     def test_v1_signature_ignores_signature_fields_and_verifies_callback(self):
         callback = {
             "pid": "merchant-7",
@@ -142,6 +153,35 @@ class PaymentGatewayTests(unittest.TestCase):
         self.assertEqual(payment["payment_url"], "")
         self.assertEqual(payment["qr_payload"], "weixin://wxpay/bizpayurl?pr=example")
         self.assertTrue(qr_svg_data(payment["qr_payload"]).startswith("PD94bWwg"))
+
+    @patch("payment_gateway.urlopen")
+    def test_gateway_rejection_includes_provider_message_without_exposing_request_secret(self, mocked_urlopen):
+        mocked_urlopen.side_effect = HTTPError(
+            "https://pay.example.test/mapi.php",
+            403,
+            "Forbidden",
+            {},
+            BytesIO(b'{"msg":"wxpay is not enabled for this merchant"}'),
+        )
+        settings = {
+            "enabled": True,
+            "gateway_url": "https://pay.example.test",
+            "merchant_id": "merchant-7",
+            "epay_version": "v1",
+            "merchant_key": "private-merchant-secret",
+        }
+
+        with self.assertRaisesRegex(PaymentGatewayRejected, "wxpay is not enabled") as rejected:
+            create_payment(
+                settings,
+                {"order_no": "c" * 32, "kind_label": "开通卡密", "kind": "activation", "days": 30, "amount": 45},
+                "wxpay",
+                "198.51.100.1",
+                "https://panel.example.test/payments/epay/notify",
+                "https://panel.example.test/payments/return",
+            )
+
+        self.assertNotIn("private-merchant-secret", str(rejected.exception))
 
 
 if __name__ == "__main__":

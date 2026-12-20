@@ -1207,10 +1207,24 @@ class ControllerApiTests(unittest.TestCase):
         app.Handler.do_GET(old_node_page)
         self.assertEqual(old_node_page.response[0], 404)
 
+        protected_page = get_request("/manage-entry-2026/nodes")
+        app.Handler.do_GET(protected_page)
+        self.assertEqual(protected_page.response[0], 303)
+        self.assertEqual(
+            protected_page.response[2]["Location"],
+            "/manage-entry-2026?return_to=%2Fmanage-entry-2026%2Fnodes",
+        )
+
         login_page = get_request("/manage-entry-2026")
         app.Handler.do_GET(login_page)
         self.assertEqual(login_page.response[0], 200)
         self.assertIn("action='/manage-entry-2026'", login_page.response[1])
+        self.assertIn("name=\"return_to\" value=\"/manage-entry-2026\"", login_page.response[1])
+
+        login_with_return_path = get_request("/manage-entry-2026?return_to=%2Fmanage-entry-2026%2Fnodes")
+        app.Handler.do_GET(login_with_return_path)
+        self.assertEqual(login_with_return_path.response[0], 200)
+        self.assertIn("name=\"return_to\" value=\"/manage-entry-2026/nodes\"", login_with_return_path.response[1])
 
         app.db = FakeDatabase()
         app.sessions["custom-entry-session"] = "custom-entry-csrf"
@@ -1229,14 +1243,36 @@ class ControllerApiTests(unittest.TestCase):
         self.assertIn('id="admin-page-nodes"', authenticated_nodes.response[1])
         self.assertIn('name=\'return_to\' value=\'/manage-entry-2026/nodes\'', authenticated_nodes.response[1])
 
+    def test_expired_admin_post_redirects_to_login_and_preserves_current_page(self):
+        app = self.controller
+        app.ADMIN_LOGIN_PATH = "/manage-entry-2026"
+        app.sessions.clear()
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/manage-entry-2026"
+        body = b"action=change_admin_password&return_to=%2Fmanage-entry-2026%2Fsecurity"
+        request.rfile = io.BytesIO(body)
+        request.headers = {"Content-Length": str(len(body))}
+        request.response = None
+        request.send_page = lambda body, status=200, headers=None: setattr(request, "response", (status, body, headers))
+        request.is_admin = lambda: False
+
+        app.Handler.do_POST(request)
+
+        self.assertEqual(request.response[0], 303)
+        self.assertEqual(
+            request.response[2]["Location"],
+            "/manage-entry-2026?return_to=%2Fmanage-entry-2026%2Fsecurity",
+        )
+
     def test_custom_admin_login_post_authenticates_and_returns_to_entry_path(self):
         app = self.controller
         app.ADMIN_LOGIN_PATH = "/manage-entry-2026"
         app.sessions.clear()
         request = app.Handler.__new__(app.Handler)
         request.path = "/manage-entry-2026"
-        request.rfile = io.BytesIO(b"password=test-only")
-        request.headers = {"Content-Length": "18"}
+        body = b"password=test-only&return_to=%2Fmanage-entry-2026%2Fnodes"
+        request.rfile = io.BytesIO(body)
+        request.headers = {"Content-Length": str(len(body))}
         request.client_ip = lambda: "198.51.100.83"
         request.is_admin = lambda: False
         request.response_headers = {}
@@ -1248,7 +1284,7 @@ class ControllerApiTests(unittest.TestCase):
         app.Handler.do_POST(request)
 
         self.assertEqual(request.status, 303)
-        self.assertEqual(request.response_headers["Location"][0], "/manage-entry-2026")
+        self.assertEqual(request.response_headers["Location"][0], "/manage-entry-2026/nodes")
         self.assertIn("Path=/", request.response_headers["Set-Cookie"][0])
         self.assertIn("Path=/admin", request.response_headers["Set-Cookie"][1])
         self.assertEqual(len(app.sessions), 1)

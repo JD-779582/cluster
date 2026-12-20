@@ -9,6 +9,7 @@ import unittest
 import unittest.mock
 import uuid
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 
@@ -133,6 +134,47 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
                 app.db.execute("delete from payment_orders where order_no=%s", (order_no,))
                 if license_id:
                     app.db.execute("delete from licenses where id=%s", (license_id,))
+
+    def test_local_purchase_stores_base_fee_and_total_for_30_day_card(self):
+        app = self.controller
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/buy"
+        body = b"kind=activation&method=wxpay"
+        request.rfile = io.BytesIO(body)
+        request.headers = {"Content-Length": str(len(body))}
+        request.response_headers = {}
+        request.response = None
+        request.send_response = lambda status: setattr(request, "status", status)
+        request.send_header = lambda name, value: request.response_headers.__setitem__(name, value)
+        request.end_headers = lambda: None
+        request.wfile = io.BytesIO()
+
+        try:
+            with unittest.mock.patch.object(app, "PAYMENT_TEST_MODE", True), unittest.mock.patch.object(
+                app,
+                "PAYMENT_SETTINGS",
+                {
+                    "enabled": False,
+                    "activation_price": "45.00",
+                    "renewal_price": "40.00",
+                    "fee_percent": "2.00",
+                    "fee_fixed": "0.30",
+                },
+            ):
+                app.Handler.do_POST(request)
+            self.assertEqual(request.status, 303)
+            order_no = request.response_headers["Location"].split("order=", 1)[1]
+            with app.db_lock:
+                order = app.db.execute(
+                    "select provider,kind,days,base_amount,fee_amount,amount,method from payment_orders where order_no=%s",
+                    (order_no,),
+                ).fetchone()
+            self.assertEqual(order, ("test", "activation", 30, Decimal("45.00"), Decimal("1.20"), Decimal("46.20"), "wxpay"))
+        finally:
+            if request.response_headers.get("Location"):
+                order_no = request.response_headers["Location"].split("order=", 1)[1]
+                with app.db_lock, app.db.transaction():
+                    app.db.execute("delete from payment_orders where order_no=%s", (order_no,))
 
     def test_shared_connection_survives_sequential_controller_queries(self):
         app = self.controller

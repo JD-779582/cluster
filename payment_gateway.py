@@ -1,14 +1,14 @@
 """Epay v1/v2 protocol helpers used by the cluster card checkout."""
 import base64
-import base64
 import hashlib
 import hmac
+import http.client
 import io
 import json
 import os
 import tempfile
 import time
-import http.client
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -29,7 +29,13 @@ DEFAULT_SETTINGS = {
     "platform_public_key": "",
     "activation_price": "45.00",
     "renewal_price": "45.00",
+    "fee_percent": "0.00",
+    "fee_fixed": "0.00",
 }
+
+
+class PaymentGatewayRejected(RuntimeError):
+    """The gateway explicitly declined an order request."""
 
 
 def load_settings(path):
@@ -95,13 +101,32 @@ def validate_settings(settings):
             raise ValueError("套餐价格须为大于 0 且不超过 100000 的金额") from error
         if not 0 < amount <= 100000:
             raise ValueError("套餐价格须为大于 0 且不超过 100000 的金额")
+    try:
+        fee_percent = Decimal(str(settings.get("fee_percent", "0")))
+        fee_fixed = Decimal(str(settings.get("fee_fixed", "0")))
+    except InvalidOperation as error:
+        raise ValueError("手续费比例须为 0–100%，固定手续费须为 0–100000 元") from error
+    if not fee_percent.is_finite() or not Decimal("0") <= fee_percent <= Decimal("100"):
+        raise ValueError("手续费比例须为 0–100%")
+    if not fee_fixed.is_finite() or not Decimal("0") <= fee_fixed <= Decimal("100000"):
+        raise ValueError("固定手续费须为 0–100000 元")
     return {
         **settings,
         "enabled": bool(settings.get("enabled")),
         "gateway_url": gateway_url,
         "merchant_id": merchant_id,
         "epay_version": version,
+        "fee_percent": f"{fee_percent:.2f}",
+        "fee_fixed": f"{fee_fixed:.2f}",
     }
+
+
+def calculate_payment_total(base_amount, fee_percent="0", fee_fixed="0"):
+    base = Decimal(str(base_amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    percent = Decimal(str(fee_percent))
+    fixed = Decimal(str(fee_fixed))
+    fee = (base * percent / Decimal("100") + fixed).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return fee, base + fee
 
 
 def public_settings(settings):
@@ -208,12 +233,30 @@ def create_payment(settings, order, method, client_ip, notify_url, return_url, t
                 if not isinstance(payload, str):
                     break
                 payload = json.loads(payload)
-    except (HTTPError, URLError, TimeoutError, OSError, http.client.HTTPException, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise RuntimeError("易支付下单请求失败") from error
+    except HTTPError as error:
+        detail = ""
+        try:
+            response_text = error.read(4096).decode("utf-8", errors="replace")
+            response_payload = json.loads(response_text)
+            if isinstance(response_payload, dict) and response_payload.get("msg"):
+                detail = f"：{str(response_payload['msg'])[:120]}"
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+        error_type = PaymentGatewayRejected if 400 <= error.code < 500 else RuntimeError
+        raise error_type(f"易支付网关返回 HTTP {error.code}{detail}") from error
+    except URLError as error:
+        reason = str(getattr(error, "reason", "连接失败"))[:120]
+        raise RuntimeError(f"无法连接易支付网关：{reason}") from error
+    except (TimeoutError, OSError, http.client.HTTPException) as error:
+        raise RuntimeError(f"易支付请求异常：{str(error)[:120]}") from error
+    except UnicodeDecodeError as error:
+        raise RuntimeError("易支付响应不是 UTF-8 文本") from error
+    except json.JSONDecodeError as error:
+        raise RuntimeError("易支付响应不是有效 JSON") from error
     expected_code = 1 if version == "v1" else 0
     if not isinstance(payload, dict) or payload.get("code") != expected_code:
         message = payload.get("msg") if isinstance(payload, dict) else ""
-        raise RuntimeError("易支付未创建订单" + (f"：{str(message)[:160]}" if message else ""))
+        raise PaymentGatewayRejected("易支付未创建订单" + (f"：{str(message)[:160]}" if message else ""))
     qr_payload = ""
     payment_url = ""
     if version == "v2" and str(payload.get("pay_type", "")).lower() == "qrcode":

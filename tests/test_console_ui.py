@@ -13,7 +13,11 @@ class CustomerPageTests(unittest.TestCase):
                 "enabled": True, "gateway_url": "https://pay.example.test", "merchant_id": "merchant-1",
                 "epay_version": "v1", "merchant_key": "do-not-render-this", "has_merchant_key": True,
                 "activation_price": "45.00", "renewal_price": "40.00",
+                "fee_percent": "2.00", "fee_fixed": "0.30",
             },
+            payment_orders=[(
+                "order-1", "activation", 30, 45, 1.20, 46.20, "wxpay", "failed", "", "wxpay disabled", "2026-12-20T00:00:00+00:00", None,
+            )],
             public_url="https://panel.example.test",
         )
 
@@ -22,16 +26,23 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("https://panel.example.test/payments/return", page)
         self.assertIn('value="save_payment_settings"', page)
         self.assertIn("merchant-1", page)
+        self.assertIn('name="fee_percent"', page)
+        self.assertIn('name="fee_fixed"', page)
+        self.assertIn("手续费", page)
+        self.assertIn("wxpay disabled", page)
+        self.assertIn("¥46.20", page)
         self.assertNotIn("do-not-render-this", page)
 
     def test_payment_shop_keeps_card_redemption_and_disables_unconfigured_checkout(self):
-        page = payment_shop_page(settings={"enabled": False, "test_mode": True, "activation_price": "45.00", "renewal_price": "45.00"})
+        page = payment_shop_page(settings={"enabled": False, "test_mode": True, "activation_price": "45.00", "renewal_price": "45.00", "fee_percent": "2.00", "fee_fixed": "0.30"})
 
         self.assertIn("本地模拟付款", page)
         self.assertIn("不会扣款", page)
         self.assertIn('name="kind" value="activation"', page)
         self.assertIn('name="kind" value="renewal"', page)
         self.assertIn("¥45.00", page)
+        self.assertIn("手续费 ¥1.20", page)
+        self.assertIn("应付 ¥46.20", page)
         self.assertNotIn('name="method" required disabled', page)
         self.assertIn("创建模拟订单", page)
         self.assertIn("action=\"/buy\"", page)
@@ -65,6 +76,8 @@ class CustomerPageTests(unittest.TestCase):
             "kind_label": "开通卡密",
             "days": 30,
             "amount": 45,
+            "base_amount": 44,
+            "fee_amount": 1,
             "status": "fulfilled",
         }, "CRE30AB-AAAA-BBBB-CCCC")
 
@@ -72,6 +85,7 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("CRE30AB-AAAA-BBBB-CCCC", page)
         self.assertIn('data-copy="payment-code"', page)
         self.assertIn("前往开通雷达", page)
+        self.assertIn("手续费 ¥1.00", page)
 
     def test_redeem_page_renders_safe_node_choices_and_live_rate_labels(self):
         page = customer_page(
@@ -282,6 +296,8 @@ class CustomerPageTests(unittest.TestCase):
         self.assertNotIn('href="/admin/licenses"', page)
         self.assertNotIn("fetch('/admin/traffic'", page)
         self.assertIn('action="/Yunsea/logout"', page)
+        self.assertIn("if (response.status === 403)", page)
+        self.assertIn("window.location.assign(entry.href)", page)
 
         nodes_page = admin_page(
             nodes=[], node_counts={}, licenses=[], license_counts={"used": 0, "new": 0},

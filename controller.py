@@ -32,7 +32,9 @@ from card_codes import (
 )
 from payment_gateway import (
     DEFAULT_SETTINGS as DEFAULT_PAYMENT_SETTINGS,
+    PaymentGatewayRejected,
     absolute_callback_urls,
+    calculate_payment_total,
     callback_parameters,
     create_payment,
     load_settings as load_payment_settings,
@@ -297,12 +299,15 @@ create table if not exists enrollment_tokens (
     cursor.execute("""
 create table if not exists payment_orders (
   order_no text primary key, provider text not null default 'epay', kind text not null,
-  days integer not null, amount numeric(12,2) not null, currency text not null default 'CNY',
+  days integer not null, base_amount numeric(12,2) not null default 0, fee_amount numeric(12,2) not null default 0,
+  amount numeric(12,2) not null, currency text not null default 'CNY',
   method text not null, status text not null default 'pending', provider_trade_no text unique,
   payment_url text not null default '', payment_qr_payload text not null default '', fulfilled_license_id text references licenses(id),
   failure_reason text not null default '', created_at timestamptz not null, paid_at timestamptz
 )
 """)
+    cursor.execute("alter table payment_orders add column if not exists base_amount numeric(12,2) not null default 0")
+    cursor.execute("alter table payment_orders add column if not exists fee_amount numeric(12,2) not null default 0")
     cursor.execute("alter table payment_orders add column if not exists payment_qr_payload text not null default ''")
     cursor.execute("create index if not exists payment_orders_created_idx on payment_orders(created_at desc)")
     cursor.execute("create index if not exists payment_orders_status_idx on payment_orders(status,created_at)")
@@ -1491,7 +1496,7 @@ def provision_loop():
         threading.Event().wait(5)
 
 
-def page(mode="redeem", message="", csrf_token="", results=(), error=False, enrollment_error=None, view="overview", renewal_instance=None, activation_code="", admin_login_path=None, pending_admin_login_path=None):
+def page(mode="redeem", message="", csrf_token="", results=(), error=False, enrollment_error=None, view="overview", renewal_instance=None, activation_code="", admin_login_path=None, pending_admin_login_path=None, return_to=None):
     login_path = admin_login_path or ADMIN_LOGIN_PATH
     pending_login_path = ADMIN_PENDING_LOGIN_PATH if pending_admin_login_path is None else pending_admin_login_path
     if mode != "admin":
@@ -1507,7 +1512,7 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
                 node_options = redeem_node_options()
             except Exception:
                 logging.exception("Could not render current redeem node options")
-        return customer_page(mode, message, results, error, node_options, renewal_instance, activation_code, login_path)
+        return customer_page(mode, message, results, error, node_options, renewal_instance, activation_code, login_path, return_to or login_path)
 
     nodes = node_rows()
     with db_lock:
@@ -1541,7 +1546,7 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
             source_port,target_port,result_message,error_message
             from jobs where job_type='migrate'
             order by (status in ('pending','running','cleanup','needs_attention')) desc,created_at desc limit 50""").fetchall()
-        payment_orders = db.execute("""select order_no,kind,days,amount,method,status,provider_trade_no,created_at,paid_at
+        payment_orders = db.execute("""select order_no,kind,days,base_amount,fee_amount,amount,method,status,provider_trade_no,failure_reason,created_at,paid_at
             from payment_orders order by created_at desc limit 50""").fetchall()
     with payment_settings_lock:
         payment_config = public_payment_settings(PAYMENT_SETTINGS)
@@ -1603,33 +1608,50 @@ class Handler(BaseHTTPRequestHandler):
         with session_lock:
             return token in sessions
 
+    def safe_admin_return_path(self, candidate):
+        return candidate if candidate in admin_route_views() else ADMIN_LOGIN_PATH
+
+    def redirect_to_admin_login(self, return_path=None):
+        target = self.safe_admin_return_path(return_path or ADMIN_LOGIN_PATH)
+        location = ADMIN_LOGIN_PATH
+        if target != ADMIN_LOGIN_PATH:
+            location += "?return_to=" + quote(target, safe="")
+        return self.send_page("", 303, {
+            "Location": location,
+            "Set-Cookie": (
+                f"cluster_session=; Max-Age=0; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/",
+                f"cluster_session=; Max-Age=0; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin",
+            ),
+        })
+
     def send_admin_page(self, message="", status=200, enrollment_error=None):
         session = self.token_from_cookie()
         with session_lock:
             csrf_token = sessions.get(session, "")
         if not csrf_token:
-            return self.send_page(page("login", "请先登录"), 403)
+            return self.redirect_to_admin_login(getattr(self, "admin_return_path", ADMIN_LOGIN_PATH))
         return_to = getattr(self, "admin_return_path", "/admin")
         view = admin_route_views().get(return_to, "overview")
         return self.send_page(page("admin", message, csrf_token, error=status >= 400, enrollment_error=enrollment_error, view=view), status)
 
     def authenticate_admin(self, form):
+        return_to = self.safe_admin_return_path(form.get("return_to", [ADMIN_LOGIN_PATH])[0])
         supplied = form.get("password", [""])[0]
         login_status = admin_login_status(self.client_ip(), supplied)
         if login_status == 429:
             return self.send_page(
-                page("login", "登录尝试过于频繁，请稍后重试"),
+                page("login", "登录尝试过于频繁，请稍后重试", return_to=return_to),
                 429,
                 {"Retry-After": str(LOGIN_WINDOW)},
             )
         if login_status == 403:
-            return self.send_page(page("login", "密码不正确"), 403)
+            return self.send_page(page("login", "密码不正确", return_to=return_to), 403)
         token = secrets.token_urlsafe(32)
         csrf_token = secrets.token_urlsafe(32)
         with session_lock:
             sessions[token] = csrf_token
         return self.send_page("", 303, {
-            "Location": ADMIN_LOGIN_PATH,
+            "Location": return_to,
             "Set-Cookie": (
                 f"cluster_session={token}; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/; Max-Age=28800",
                 f"cluster_session=; Max-Age=0; HttpOnly{COOKIE_SECURE}; SameSite=Lax; Path=/admin",
@@ -1683,17 +1705,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_page(page("buy", "测试订单编号无效", error=True), 400)
             with db_lock:
                 row = db.execute(
-                    """select p.order_no,p.kind,p.days,p.amount,p.status,l.code_encrypted
+                    """select p.order_no,p.kind,p.days,p.base_amount,p.fee_amount,p.amount,p.status,l.code_encrypted
                        from payment_orders p left join licenses l on l.id=p.fulfilled_license_id
                        where p.order_no=%s and p.provider='test'""",
                     (order_no,),
                 ).fetchone()
             if not row:
                 return self.send_page(page("buy", "没有找到本地模拟订单", error=True), 404)
-            code = decrypt_card_code(row[5]) if row[5] else ""
+            code = decrypt_card_code(row[7]) if row[7] else ""
             order = {
                 "order_no": row[0], "kind": row[1], "kind_label": "开通卡密" if row[1] == "activation" else "续费卡密",
-                "days": row[2], "amount": row[3], "status": row[4],
+                "days": row[2], "base_amount": row[3], "fee_amount": row[4], "amount": row[5], "status": row[6],
             }
             return self.send_page(payment_order_page(order, code, test_mode=True))
         if request_path == "/payments/return":
@@ -1703,21 +1725,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_page(page("buy", "订单编号无效", error=True), 400)
             with db_lock:
                 row = db.execute(
-                    """select p.order_no,p.kind,p.days,p.amount,p.status,l.code_encrypted,p.payment_qr_payload
+                    """select p.order_no,p.kind,p.days,p.base_amount,p.fee_amount,p.amount,p.status,l.code_encrypted,p.payment_qr_payload
                        from payment_orders p left join licenses l on l.id=p.fulfilled_license_id
                        where p.order_no=%s""",
                     (order_no,),
                 ).fetchone()
             if not row:
                 return self.send_page(page("buy", "没有找到该支付订单", error=True), 404)
-            code = decrypt_card_code(row[5]) if row[5] else ""
-            if row[5] and not code:
+            code = decrypt_card_code(row[7]) if row[7] else ""
+            if row[7] and not code:
                 logging.error("Could not decrypt paid card for payment order %s", order_no)
             order = {
                 "order_no": row[0], "kind": row[1], "kind_label": "开通卡密" if row[1] == "activation" else "续费卡密",
-                "days": row[2], "amount": row[3], "status": row[4],
+                "days": row[2], "base_amount": row[3], "fee_amount": row[4], "amount": row[5], "status": row[6],
             }
-            qr_svg = qr_svg_data(row[6]) if row[6] and row[4] == "pending" else ""
+            qr_svg = qr_svg_data(row[8]) if row[8] and row[6] == "pending" else ""
             return self.send_page(payment_order_page(order, code, qr_svg=qr_svg))
         if request_path == "/payments/epay/notify":
             parameters = callback_parameters(parse_qs(urlsplit(self.path).query))
@@ -1796,8 +1818,10 @@ class Handler(BaseHTTPRequestHandler):
         if admin_view:
             if not self.is_admin():
                 if request_path == ADMIN_LOGIN_PATH:
-                    return self.send_page(page("login"))
-                return self.send_page("Not found", 404)
+                    requested_return = parse_qs(urlsplit(self.path).query).get("return_to", [ADMIN_LOGIN_PATH])[0]
+                    return_to = self.safe_admin_return_path(requested_return)
+                    return self.send_page(page("login", return_to=return_to))
+                return self.redirect_to_admin_login(request_path)
             token = self.token_from_cookie()
             notice = ADMIN_NOTICES.pop(token, "")
             with session_lock:
@@ -1914,9 +1938,14 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         form = self.read_form()
-        return_to = form.get("return_to", ["/admin"])[0]
+        return_to = form.get("return_to", [ADMIN_LOGIN_PATH])[0]
         route_views = admin_route_views()
-        self.admin_return_path = return_to if return_to in route_views else "/admin"
+        self.admin_return_path = self.safe_admin_return_path(return_to)
+        if request_path in route_views and not self.is_admin():
+            if request_path == ADMIN_LOGIN_PATH and form.get("password"):
+                return self.authenticate_admin(form)
+            target = self.admin_return_path if request_path == ADMIN_LOGIN_PATH else request_path
+            return self.redirect_to_admin_login(target)
         if request_path in ("/admin", ADMIN_LOGIN_PATH):
             if not self.is_admin():
                 if request_path != ADMIN_LOGIN_PATH:
@@ -1959,6 +1988,8 @@ class Handler(BaseHTTPRequestHandler):
                     "platform_public_key": form.get("platform_public_key", [""])[0].strip() or previous.get("platform_public_key", ""),
                     "activation_price": form.get("activation_price", ["45.00"])[0].strip(),
                     "renewal_price": form.get("renewal_price", ["45.00"])[0].strip(),
+                    "fee_percent": form.get("fee_percent", [previous.get("fee_percent", "0.00")])[0].strip(),
+                    "fee_fixed": form.get("fee_fixed", [previous.get("fee_fixed", "0.00")])[0].strip(),
                 }
                 if any(len(settings[field]) > 16384 for field in ("merchant_key", "private_key", "platform_public_key")):
                     return self.send_admin_page("支付密钥内容过长", 400)
@@ -1966,8 +1997,16 @@ class Handler(BaseHTTPRequestHandler):
                     for price_field in ("activation_price", "renewal_price"):
                         price = Decimal(settings[price_field])
                         if not price.is_finite() or not Decimal("0") < price <= Decimal("100000"):
-                            raise ValueError
+                            raise ValueError("套餐价格须为 0.01–100000 元")
                         settings[price_field] = f"{price:.2f}"
+                    fee_percent = Decimal(settings["fee_percent"])
+                    fee_fixed = Decimal(settings["fee_fixed"])
+                    if not fee_percent.is_finite() or not Decimal("0") <= fee_percent <= Decimal("100"):
+                        raise ValueError("手续费比例须为 0–100%")
+                    if not fee_fixed.is_finite() or not Decimal("0") <= fee_fixed <= Decimal("100000"):
+                        raise ValueError("固定手续费须为 0–100000 元")
+                    settings["fee_percent"] = f"{fee_percent:.2f}"
+                    settings["fee_fixed"] = f"{fee_fixed:.2f}"
                     if settings["enabled"]:
                         settings = validate_payment_settings(settings)
                         if urlsplit(PUBLIC_URL).scheme != "https":
@@ -2313,18 +2352,21 @@ class Handler(BaseHTTPRequestHandler):
             days = 30
             price_field = "activation_price" if kind == "activation" else "renewal_price"
             try:
-                amount = Decimal(str(settings[price_field])).quantize(Decimal("0.01"))
+                base_amount = Decimal(str(settings[price_field])).quantize(Decimal("0.01"))
+                fee_amount, amount = calculate_payment_total(
+                    base_amount, settings.get("fee_percent", "0"), settings.get("fee_fixed", "0"),
+                )
             except (InvalidOperation, ValueError):
-                return self.send_page(page("buy", "套餐价格配置无效，请联系管理员", error=True), 503)
+                return self.send_page(page("buy", "套餐价格或手续费配置无效，请联系管理员", error=True), 503)
             order_no = secrets.token_hex(16)
             created_at = now_utc()
             if PAYMENT_TEST_MODE:
                 try:
                     with db_lock, db.transaction():
                         db.execute(
-                            """insert into payment_orders(order_no,provider,kind,days,amount,currency,method,status,created_at)
-                               values(%s,'test',%s,%s,%s,'CNY',%s,'pending',%s)""",
-                            (order_no, kind, days, amount, method, created_at),
+                            """insert into payment_orders(order_no,provider,kind,days,base_amount,fee_amount,amount,currency,method,status,created_at)
+                               values(%s,'test',%s,%s,%s,%s,%s,'CNY',%s,'pending',%s)""",
+                            (order_no, kind, days, base_amount, fee_amount, amount, method, created_at),
                         )
                 except psycopg.Error:
                     logging.exception("Could not create local test payment order %s", order_no)
@@ -2338,9 +2380,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with db_lock, db.transaction():
                     db.execute(
-                        """insert into payment_orders(order_no,provider,kind,days,amount,currency,method,status,created_at)
-                           values(%s,'epay',%s,%s,%s,'CNY',%s,'pending',%s)""",
-                        (order_no, kind, days, amount, method, created_at),
+                        """insert into payment_orders(order_no,provider,kind,days,base_amount,fee_amount,amount,currency,method,status,created_at)
+                           values(%s,'epay',%s,%s,%s,%s,%s,'CNY',%s,'pending',%s)""",
+                        (order_no, kind, days, base_amount, fee_amount, amount, method, created_at),
                     )
                 notify_url, return_url = absolute_callback_urls(PUBLIC_URL)
                 order = {"order_no": order_no, "kind": kind, "kind_label": "开通卡密" if kind == "activation" else "续费卡密", "days": days, "amount": amount}
@@ -2348,15 +2390,17 @@ class Handler(BaseHTTPRequestHandler):
                 gateway_result = create_payment(
                     settings, order, method, self.client_ip(), notify_url, return_url,
                 )
-            except (RuntimeError, ValueError, OSError, urllib.error.URLError, psycopg.Error):
+            except (RuntimeError, ValueError, OSError, urllib.error.URLError, psycopg.Error) as error:
                 logging.exception("Could not create Epay order %s", order_no)
-                if not gateway_request_started:
+                if not gateway_request_started or isinstance(error, PaymentGatewayRejected):
                     with db_lock:
                         db.execute(
                             "update payment_orders set status='failed',failure_reason=%s where order_no=%s and status='pending'",
-                            ("支付网关下单失败", order_no),
+                            (str(error)[:250] or "支付网关下单失败", order_no),
                         )
-                return self.send_page(page("buy", "支付订单创建失败，请稍后重试", error=True), 502)
+                safe_detail = str(error).strip()[:180]
+                message = "支付订单创建失败，请稍后重试" + (f"。原因：{safe_detail}" if safe_detail else "")
+                return self.send_page(page("buy", message, error=True), 502)
             payment_url = gateway_result["payment_url"]
             qr_payload = gateway_result["qr_payload"]
             qr_saved = not qr_payload
