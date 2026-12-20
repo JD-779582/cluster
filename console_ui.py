@@ -529,9 +529,9 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
 
     activation_rows = []
     renewal_rows = []
-    for license_id, prefix, days, kind, state, node_id, address, expires, _traffic_rx, _traffic_tx, instance_id, container_name, instance_state, full_code in licenses:
+    for license_id, prefix, days, kind, state, node_id, address, expires, _traffic_rx, _traffic_tx, instance_id, container_name, instance_state, container_cleaned_at, full_code in licenses:
         action = ""
-        if kind == "activation" and state in ("used", "expired") and node_id:
+        if kind == "activation" and state in ("used", "expired") and node_id and container_cleaned_at is None:
             action = f"""<form method='post' action='/admin'>{csrf}
               <input type="hidden" name="action" value="extend_instance">
               <input type="hidden" name="license_id" value="{escape(license_id)}">
@@ -594,6 +594,8 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
                 if instance_id and state == "used" and instance_state == "active" else "—"
             )
             instance_label = escape(address or node_id or "—")
+            if container_cleaned_at is not None:
+                instance_label += '<small>容器已清理</small>'
             instance_title = " ".join(value for value in (node_id, container_name, address) if value)
             activation_rows.append(f"""<tr data-kind="activation" data-status="{escape(state)}" data-node-id="{escape(node_id or '', quote=True)}" data-instance-state="{escape(instance_state or '', quote=True)}">
               <td data-label="选择">{checkbox}</td>

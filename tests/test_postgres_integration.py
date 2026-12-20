@@ -277,6 +277,114 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
         finally:
             self.remove_online_renewal_fixture(license_id, node_id, instance_id)
 
+    def test_expiry_stops_instance_and_schedules_cleanup_five_days_later(self):
+        app = self.controller
+        suffix = uuid.uuid4().hex
+        expiry = app.now_utc() - timedelta(seconds=1)
+        _, license_id, node_id, instance_id, _ = self.create_online_renewal_fixture(suffix, expiry=expiry)
+
+        try:
+            with unittest.mock.patch.object(app, "node_request", return_value=(200, {})) as node_request:
+                app.expire_due_instances()
+            node_request.assert_called_once()
+            self.assertEqual(node_request.call_args.args[0]["id"], node_id)
+            self.assertEqual(node_request.call_args.args[1:], ("POST", f"/v1/instances/{instance_id}/stop"))
+            with app.db_lock:
+                instance = app.db.execute(
+                    "select status,cleanup_after,container_cleaned_at from instances where id=%s",
+                    (instance_id,),
+                ).fetchone()
+                license_status = app.db.execute("select status from licenses where id=%s", (license_id,)).fetchone()[0]
+            self.assertEqual(instance[0], "expired")
+            self.assertIsNone(instance[2])
+            self.assertAlmostEqual(
+                (instance[1] - app.now_utc()).total_seconds(),
+                5 * 24 * 60 * 60,
+                delta=3,
+            )
+            self.assertEqual(license_status, "expired")
+        finally:
+            self.remove_online_renewal_fixture(license_id, node_id, instance_id)
+
+    def test_expired_container_is_deleted_after_deadline_and_retained_in_history(self):
+        app = self.controller
+        suffix = uuid.uuid4().hex
+        _, license_id, node_id, instance_id, _ = self.create_online_renewal_fixture(
+            suffix, instance_status="expired", license_status="expired",
+        )
+        address = "radar.example.test:21559"
+        created_at = app.now_utc().isoformat(timespec="seconds")
+        with app.db_lock, app.db.transaction():
+            app.db.execute(
+                "update instances set status='expired',address=%s,cleanup_after=%s,container_cleaned_at=null where id=%s",
+                (address, app.now_utc() + timedelta(days=4), instance_id),
+            )
+
+        try:
+            with unittest.mock.patch.object(app, "node_request") as node_request:
+                app.expire_due_instances()
+            node_request.assert_not_called()
+
+            with app.db_lock, app.db.transaction():
+                app.db.execute(
+                    "update instances set cleanup_after=%s where id=%s",
+                    (app.now_utc() - timedelta(seconds=1), instance_id),
+                )
+            with unittest.mock.patch.object(app, "node_request", side_effect=OSError("node is offline")):
+                with self.assertLogs(level="ERROR"):
+                    app.expire_due_instances()
+            with app.db_lock:
+                self.assertIsNone(app.db.execute(
+                    "select container_cleaned_at from instances where id=%s", (instance_id,),
+                ).fetchone()[0])
+
+            with unittest.mock.patch.object(app, "node_request", return_value=(200, {"deleted": True})) as node_request:
+                app.expire_due_instances()
+            node_request.assert_called_once()
+            self.assertEqual(node_request.call_args.args[0]["id"], node_id)
+            self.assertEqual(node_request.call_args.args[1:], ("DELETE", f"/v1/instances/{instance_id}"))
+            with app.db_lock:
+                instance = app.db.execute(
+                    "select status,address,container_cleaned_at from instances where id=%s",
+                    (instance_id,),
+                ).fetchone()
+                license_status = app.db.execute("select status from licenses where id=%s", (license_id,)).fetchone()[0]
+            self.assertEqual(instance[0:2], ("expired", address))
+            self.assertIsNotNone(instance[2])
+            self.assertEqual(license_status, "expired")
+        finally:
+            self.remove_online_renewal_fixture(license_id, node_id, instance_id)
+
+    def test_pending_online_payment_defers_expired_container_cleanup(self):
+        app = self.controller
+        suffix = uuid.uuid4().hex
+        _, license_id, node_id, instance_id, _ = self.create_online_renewal_fixture(
+            suffix, instance_status="expired", license_status="expired",
+        )
+        order_no = suffix
+        with app.db_lock, app.db.transaction():
+            app.db.execute(
+                "update instances set status='expired',cleanup_after=%s where id=%s",
+                (app.now_utc() - timedelta(seconds=1), instance_id),
+            )
+            app.db.execute(
+                """insert into payment_orders(order_no,provider,kind,days,amount,currency,method,status,target_license_id,created_at)
+                   values(%s,'epay','renewal',30,45.00,'CNY','wxpay','pending',%s,%s)""",
+                (order_no, license_id, app.now_utc()),
+            )
+
+        try:
+            with unittest.mock.patch.object(app, "node_request") as node_request:
+                app.expire_due_instances()
+            node_request.assert_not_called()
+            with app.db_lock:
+                cleaned_at = app.db.execute(
+                    "select container_cleaned_at from instances where id=%s", (instance_id,),
+                ).fetchone()[0]
+            self.assertIsNone(cleaned_at)
+        finally:
+            self.remove_online_renewal_fixture(license_id, node_id, instance_id)
+
     def test_gateway_timeout_keeps_order_pending_and_sends_customer_to_status_page(self):
         app = self.controller
         suffix = uuid.uuid4().hex

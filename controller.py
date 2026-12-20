@@ -74,6 +74,7 @@ def session_cookie_secure(public_url):
 COOKIE_SECURE = session_cookie_secure(PUBLIC_URL)
 PORT = int(os.environ.get("CONTROLLER_PORT", "8080"))
 HEARTBEAT_MAX_AGE = int(os.environ.get("HEARTBEAT_MAX_AGE", "120"))
+EXPIRED_CONTAINER_RETENTION = timedelta(days=5)
 ADMIN_ROUTE_SUFFIXES = {
     "overview": "",
     "nodes": "/nodes",
@@ -256,7 +257,8 @@ create table if not exists licenses (
 create table if not exists instances (
   id text primary key, license_id text not null unique, node_id text not null,
   container_id text, port integer, public_host text not null default '', address text, status text not null,
-  expires_at text, traffic_rx bigint not null default 0, traffic_tx bigint not null default 0, created_at text not null,
+  expires_at text, cleanup_after timestamptz, container_cleaned_at timestamptz,
+  traffic_rx bigint not null default 0, traffic_tx bigint not null default 0, created_at text not null,
   foreign key(license_id) references licenses(id), foreign key(node_id) references nodes(id)
 )
 """)
@@ -265,6 +267,11 @@ create table if not exists instances (
     cursor.execute("create index if not exists instances_node_status_idx on instances(node_id,status)")
     cursor.execute("alter table instances add column if not exists public_host text not null default ''")
     cursor.execute("alter table instances add column if not exists container_name text")
+    cursor.execute("alter table instances add column if not exists cleanup_after timestamptz")
+    cursor.execute("alter table instances add column if not exists container_cleaned_at timestamptz")
+    cursor.execute("""update instances set cleanup_after=expires_at::timestamptz + interval '5 days'
+        where status='expired' and cleanup_after is null and expires_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'""")
+    cursor.execute("create index if not exists instances_expired_cleanup_idx on instances(cleanup_after) where status='expired' and container_cleaned_at is null")
     cursor.execute("alter table instances add column if not exists traffic_rx bigint not null default 0")
     cursor.execute("alter table instances add column if not exists traffic_tx bigint not null default 0")
     cursor.execute("alter table instances add column if not exists traffic_sampled_at timestamptz")
@@ -361,6 +368,28 @@ def save_node_secrets():
     os.replace(temporary, SECRETS_PATH)
 
 
+def create_instance_renewal_payment_order(order_no, provider, target_license_id, instance_id, days, base_amount, fee_amount, amount, method, created_at):
+    with db_lock, db.transaction():
+        target = db.execute(
+            """select l.status,i.status,i.container_cleaned_at from licenses l
+               join instances i on i.license_id=l.id
+               where l.id=%s and i.id=%s and l.kind='activation' and l.status in ('used','expired')
+               for update of l,i""",
+            (target_license_id, instance_id),
+        ).fetchone()
+        if not target or target[1] not in ("active", "paused", "expired"):
+            raise ValueError("该实例状态已变化，请刷新后重试")
+        if target[2] is not None:
+            raise ValueError("实例容器已清理，不能在线续期")
+        if instance_has_migration(instance_id):
+            raise ValueError("该实例正在迁移，请稍后重试")
+        db.execute(
+            """insert into payment_orders(order_no,provider,kind,days,base_amount,fee_amount,amount,currency,method,status,target_license_id,created_at)
+               values(%s,%s,'renewal',%s,%s,%s,%s,'CNY',%s,'pending',%s,%s)""",
+            (order_no, provider, days, base_amount, fee_amount, amount, method, target_license_id, created_at),
+        )
+
+
 def fulfill_payment_order(order_no, provider, trade_no, paid_amount=None, paid_method=None):
     with db_lock, db.transaction():
         order = db.execute(
@@ -390,7 +419,7 @@ def fulfill_payment_order(order_no, provider, trade_no, paid_amount=None, paid_m
                    join instances i on i.license_id=l.id
                    join nodes n on n.id=i.node_id
                    where l.id=%s and l.kind='activation' and l.status in ('used','expired')
-                   and i.status in ('active','paused','expired') for update of l,i""",
+                   and i.status in ('active','paused','expired') and i.container_cleaned_at is null for update of l,i""",
                 (target_license_id,),
             ).fetchone()
             if not target:
@@ -413,7 +442,7 @@ def fulfill_payment_order(order_no, provider, trade_no, paid_amount=None, paid_m
                     raise ValueError("无法确认雷达容器已恢复，续期期限未修改") from error
             next_expiry = (max(expiry, now) + timedelta(days=int(days))).astimezone(timezone.utc).isoformat(timespec="seconds")
             next_status = "paused" if instance_status == "paused" and not restore_instance else "active"
-            db.execute("update instances set expires_at=%s,status=%s where id=%s", (next_expiry, next_status, instance_id))
+            db.execute("update instances set expires_at=%s,status=%s,cleanup_after=null,container_cleaned_at=null where id=%s", (next_expiry, next_status, instance_id))
             if license_status == "expired":
                 db.execute("update licenses set status='used' where id=%s", (target_license_id,))
             action = "payment_renewal_completed"
@@ -940,10 +969,53 @@ def expire_due_instances():
                     except NodeRequestError as error:
                         if error.status != 404 or error.error_code != "instance_not_found":
                             raise
-                db.execute("update instances set status='expired' where id=%s and status=%s", (instance_id, due[1]))
+                        missing_container = True
+                    else:
+                        missing_container = False
+                else:
+                    missing_container = False
+                expired_at = now_utc()
+                db.execute(
+                    """update instances set status='expired',cleanup_after=%s,container_cleaned_at=%s
+                       where id=%s and status=%s""",
+                    (
+                        expired_at if missing_container else expired_at + EXPIRED_CONTAINER_RETENTION,
+                        expired_at if missing_container else None,
+                        instance_id, due[1],
+                    ),
+                )
                 db.execute("update licenses set status='expired' where id=%s and status='used'", (license_id,))
         except (RuntimeError, OSError, urllib.error.URLError):
             logging.exception("Could not expire cluster instance %s", instance_id)
+
+    cleanup_cutoff = now_utc()
+    with db_lock:
+        cleanup_candidates = db.execute(
+            """select i.id,i.node_id from instances i
+               where i.status='expired' and i.cleanup_after<=%s and i.container_cleaned_at is null
+               and not exists (select 1 from payment_orders p where p.target_license_id=i.license_id and p.status='pending')""",
+            (cleanup_cutoff,),
+        ).fetchall()
+    nodes = {node["id"]: node for node in node_rows()}
+    for instance_id, initial_node_id in cleanup_candidates:
+        try:
+            with db_lock, db.transaction():
+                due = db.execute(
+                    """select node_id from instances i where id=%s and status='expired'
+                       and cleanup_after<=%s and container_cleaned_at is null
+                       and not exists (select 1 from payment_orders p where p.target_license_id=i.license_id and p.status='pending')
+                       for update""",
+                    (instance_id, cleanup_cutoff),
+                ).fetchone()
+                if not due or due[0] != initial_node_id or due[0] not in nodes or instance_has_migration(instance_id):
+                    continue
+                node_request(nodes[due[0]], "DELETE", f"/v1/instances/{instance_id}")
+                db.execute(
+                    "update instances set container_cleaned_at=%s where id=%s and status='expired' and container_cleaned_at is null",
+                    (now_utc(), instance_id),
+                )
+        except (RuntimeError, OSError, urllib.error.URLError):
+            logging.exception("Could not clean expired cluster container %s", instance_id)
 
 
 def extend_instance(activation_code, days, renewal_code=None):
@@ -999,7 +1071,7 @@ def extend_instance_by_id(activation_id, days, renewal_id=None):
                 raise ValueError("续期卡密无效或已使用")
             days = renewal_row[0]
         target = db.execute(
-            """select i.id,i.address,i.expires_at,i.status,i.node_id from licenses l
+            """select i.id,i.address,i.expires_at,i.status,i.node_id,i.container_cleaned_at from licenses l
             join instances i on i.license_id=l.id where l.id=%s and l.kind='activation'
             and l.status in ('used','expired') and i.status in ('active','paused','expired')
             for update of i""",
@@ -1007,9 +1079,11 @@ def extend_instance_by_id(activation_id, days, renewal_id=None):
         ).fetchone()
         if not target:
             raise ValueError("原卡密没有可续期的实例")
-        instance_id, address, expires_at, status, node_id = target
+        instance_id, address, expires_at, status, node_id, container_cleaned_at = target
         if instance_has_migration(instance_id):
             raise ValueError("实例正在更换节点，请在迁移任务结束后续期")
+        if container_cleaned_at is not None:
+            raise ValueError("该实例已过期清理，无法恢复原容器续期")
         now = now_utc()
         previous_expiry = datetime.fromisoformat(expires_at) if expires_at else now
         if previous_expiry.tzinfo is None:
@@ -1028,7 +1102,7 @@ def extend_instance_by_id(activation_id, days, renewal_id=None):
                 raise ValueError("无法确认雷达容器已恢复，续期期限未修改") from error
         expiry = (max(previous_expiry, now) + timedelta(days=days)).astimezone(timezone.utc).isoformat(timespec="seconds")
         next_status = "paused" if status == "paused" and previous_expiry > now else "active"
-        db.execute("update instances set expires_at=%s,status=%s where id=%s", (expiry, next_status, instance_id))
+        db.execute("update instances set expires_at=%s,status=%s,cleanup_after=null,container_cleaned_at=null where id=%s", (expiry, next_status, instance_id))
         db.execute("update licenses set status='used' where id=%s and status='expired'", (activation_id,))
         if renewal_id is not None:
             db.execute("update licenses set status='used' where id=%s", (renewal_id,))
@@ -1561,7 +1635,7 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
     with db_lock:
         stored_licenses = db.execute(
             """select l.id,l.code_prefix,l.days,l.kind,l.status,i.node_id,i.address,i.expires_at,i.traffic_rx,i.traffic_tx,i.id,
-                      coalesce(i.container_name,left(i.container_id,12)),i.status,l.code_encrypted
+                      coalesce(i.container_name,left(i.container_id,12)),i.status,i.container_cleaned_at,l.code_encrypted
             from licenses l left join instances i on i.license_id=l.id
             order by l.created_at desc,l.id limit 300"""
         ).fetchall()
@@ -2468,12 +2542,12 @@ class Handler(BaseHTTPRequestHandler):
             created_at = now_utc()
             if PAYMENT_TEST_MODE:
                 try:
-                    with db_lock, db.transaction():
-                        db.execute(
-                            """insert into payment_orders(order_no,provider,kind,days,base_amount,fee_amount,amount,currency,method,status,target_license_id,created_at)
-                               values(%s,'test','renewal',%s,%s,%s,%s,'CNY',%s,'pending',%s,%s)""",
-                            (order_no, days, base_amount, fee_amount, amount, method, target_license_id, created_at),
-                        )
+                    create_instance_renewal_payment_order(
+                        order_no, "test", target_license_id, instance[0], days,
+                        base_amount, fee_amount, amount, method, created_at,
+                    )
+                except ValueError as error:
+                    return self.send_page(page("buy", str(error), error=True, activation_code=activation_code), 409)
                 except psycopg.Error:
                     logging.exception("Could not create local test payment order %s", order_no)
                     return self.send_page(page("buy", "无法创建本地模拟订单", error=True, activation_code=activation_code), 503)
@@ -2484,12 +2558,16 @@ class Handler(BaseHTTPRequestHandler):
                 return
             gateway_request_started = False
             try:
-                with db_lock, db.transaction():
-                    db.execute(
-                        """insert into payment_orders(order_no,provider,kind,days,base_amount,fee_amount,amount,currency,method,status,target_license_id,created_at)
-                           values(%s,'epay','renewal',%s,%s,%s,%s,'CNY',%s,'pending',%s,%s)""",
-                        (order_no, days, base_amount, fee_amount, amount, method, target_license_id, created_at),
-                    )
+                create_instance_renewal_payment_order(
+                    order_no, "epay", target_license_id, instance[0], days,
+                    base_amount, fee_amount, amount, method, created_at,
+                )
+            except ValueError as error:
+                return self.send_page(page("buy", str(error), error=True, activation_code=activation_code), 409)
+            except psycopg.Error:
+                logging.exception("Could not create Epay order %s", order_no)
+                return self.send_page(page("buy", "无法创建支付订单，请稍后重试", error=True, activation_code=activation_code), 503)
+            try:
                 notify_url, return_url = absolute_callback_urls(PUBLIC_URL)
                 order = {"order_no": order_no, "kind": "renewal", "kind_label": "雷达在线续期", "days": days, "amount": amount}
                 gateway_request_started = True

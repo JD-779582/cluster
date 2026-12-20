@@ -198,7 +198,7 @@ class FakeDatabase:
         if query.startswith("update instances set public_host=") and "where node_id" in query:
             self.state_updates.append((query, params))
             return FakeResult()
-        if query.startswith("update instances set status='expired'") or query.startswith("update instances set status=%s") or query.startswith("update licenses set status='expired'"):
+        if query.startswith("update instances set status='expired'") or query.startswith("update instances set status='expired',cleanup_after=") or query.startswith("update instances set status=%s") or query.startswith("update licenses set status='expired'"):
             self.state_updates.append((query, params))
             return FakeResult()
         if query.startswith("select id,days,status from licenses where code_hash="):

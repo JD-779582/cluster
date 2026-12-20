@@ -467,9 +467,9 @@ class CustomerPageTests(unittest.TestCase):
             nodes=[],
             node_counts={},
             licenses=[
-                ("license-active", "CRE30XX", 30, "activation", "used", "node-a", "radar.example.test:24000", "2027-01-01T00:00:00+00:00", 0, 0, "instance-active", "nexoradar-24000", "active", "CRE30AA-1111-2222-3333"),
-                ("license-paused", "CRE365B", 365, "activation", "used", "node-a", "radar.example.test:24001", "2027-01-01T00:00:00+00:00", 0, 0, "instance-paused", "nexoradar-24001", "paused", "CRE365B-AAAA-BBBB-CCCC"),
-                ("license-renewal", "REN30CC", 30, "renewal", "new", None, None, None, 0, 0, None, None, None, "REN30CC-DDDD-EEEE-FFFF"),
+                ("license-active", "CRE30XX", 30, "activation", "used", "node-a", "radar.example.test:24000", "2027-01-01T00:00:00+00:00", 0, 0, "instance-active", "nexoradar-24000", "active", None, "CRE30AA-1111-2222-3333"),
+                ("license-paused", "CRE365B", 365, "activation", "used", "node-a", "radar.example.test:24001", "2027-01-01T00:00:00+00:00", 0, 0, "instance-paused", "nexoradar-24001", "paused", None, "CRE365B-AAAA-BBBB-CCCC"),
+                ("license-renewal", "REN30CC", 30, "renewal", "new", None, None, None, 0, 0, None, None, None, None, "REN30CC-DDDD-EEEE-FFFF"),
             ],
             license_counts={"used": 2, "new": 1},
             is_healthy=lambda node: True,
@@ -502,7 +502,7 @@ class CustomerPageTests(unittest.TestCase):
             nodes=[],
             node_counts={},
             licenses=[
-                ("license-renewal", "REN30CC", 30, "renewal", "new", None, None, None, 0, 0, None, None, None, "REN30CC-DDDD-EEEE-FFFF"),
+                ("license-renewal", "REN30CC", 30, "renewal", "new", None, None, None, 0, 0, None, None, None, None, "REN30CC-DDDD-EEEE-FFFF"),
             ],
             license_counts={"new": 1},
             is_healthy=lambda node: True,
@@ -519,6 +519,35 @@ class CustomerPageTests(unittest.TestCase):
         self.assertEqual(page.count('name="license_ids"'), 1)
         self.assertNotIn('data-label="操作">—', page)
 
+    def test_cleaned_expired_instance_shows_cleanup_state_without_renew_action(self):
+        page = admin_page(
+            nodes=[{
+                "id": "node-a", "name": "节点 A", "api_ok": True, "active_instances": 0,
+                "capacity": 100, "cpu_usage": 0, "memory_usage": 0, "disk_usage": 0,
+                "state": "online", "enabled": 1, "last_seen": None,
+                "public_host": "radar.example.test", "public_ip": "198.51.100.20",
+                "api_url": "https://api.example.test", "api_checked_at": None,
+                "bandwidth_mbps": 100, "client_cidrs": [],
+            }],
+            node_counts={},
+            licenses=[(
+                "expired-license", "CRE30AA", 30, "activation", "expired", "node-a",
+                "radar.example.test:24000", "2026-12-15T00:00:00+00:00", 0, 0,
+                "expired-instance", "nexoradar-24000", "expired", "2026-12-20T00:00:00+00:00",
+                "CRE30AA-1111-2222-3333",
+            )],
+            license_counts={"expired": 1},
+            is_healthy=lambda node: False,
+            csrf_token="csrf-value",
+            message="",
+            error=False,
+            view="licenses",
+        )
+
+        self.assertIn("容器已清理", page)
+        self.assertNotIn('name="action" value="extend_instance"', page)
+        self.assertIn('name="action" value="delete_license"', page)
+
     def test_migration_picker_stays_collapsed_in_the_actions_cell(self):
         page = admin_page(
             nodes=[{
@@ -532,7 +561,7 @@ class CustomerPageTests(unittest.TestCase):
             }],
             node_counts={},
             licenses=[
-                ("active-license", "CRE30AA", 30, "activation", "used", "node-a", "radar.example.test:24000", "2027-01-01T00:00:00+00:00", 0, 0, "instance-active", "nexoradar-24000", "active", "CRE30AA-1111-2222-3333"),
+                ("active-license", "CRE30AA", 30, "activation", "used", "node-a", "radar.example.test:24000", "2027-01-01T00:00:00+00:00", 0, 0, "instance-active", "nexoradar-24000", "active", None, "CRE30AA-1111-2222-3333"),
             ],
             license_counts={"used": 1},
             is_healthy=lambda node: True,
@@ -585,7 +614,7 @@ class CustomerPageTests(unittest.TestCase):
                 "active_instances": 1, "bandwidth_mbps": 100, "client_cidrs": [],
             }],
             node_counts={"legacy-node": 1},
-            licenses=[("legacy-license", "CRE30AA", 30, "activation", "used", "legacy-node", "legacy.example.test:9001", None, 0, 0, "legacy-instance", "nexoradar-9001", "active", "CRE30AA-1111-2222-3333")],
+            licenses=[("legacy-license", "CRE30AA", 30, "activation", "used", "legacy-node", "legacy.example.test:9001", None, 0, 0, "legacy-instance", "nexoradar-9001", "active", None, "CRE30AA-1111-2222-3333")],
             license_counts={"new": 0, "used": 1},
             is_healthy=lambda node: False,
             csrf_token="csrf-value",
@@ -653,7 +682,7 @@ class CustomerPageTests(unittest.TestCase):
             nodes=[],
             node_counts={},
             licenses=[
-                ("legacy-license", "CRE30XX", 30, "activation", "new", None, None, None, 0, 0, None, None, None, None),
+                ("legacy-license", "CRE30XX", 30, "activation", "new", None, None, None, 0, 0, None, None, None, None, None),
             ],
             license_counts={"new": 1},
             is_healthy=lambda node: True,
