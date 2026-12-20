@@ -16,7 +16,7 @@ class CustomerPageTests(unittest.TestCase):
                 "fee_percent": "2.00", "fee_fixed": "0.30",
             },
             payment_orders=[(
-                "order-1", "activation", 30, 45, 1.20, 46.20, "wxpay", "failed", "", "wxpay disabled", "2026-12-20T00:00:00+00:00", None,
+                "order-1", "renewal", 30, 40, 1.20, 41.50, "wxpay", "failed", "", "wxpay disabled", "2026-12-20T00:00:00+00:00", None, "license-1",
             )],
             public_url="https://panel.example.test",
         )
@@ -30,27 +30,34 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn('name="fee_fixed"', page)
         self.assertIn("手续费", page)
         self.assertIn("wxpay disabled", page)
-        self.assertIn("¥46.20", page)
+        self.assertIn("¥41.50", page)
+        self.assertIn("实例续期 · 30 天", page)
+        self.assertIn("payment-settings-grid", page)
+        self.assertNotIn('name="activation_price"', page)
         self.assertNotIn("do-not-render-this", page)
 
-    def test_payment_shop_keeps_card_redemption_and_disables_unconfigured_checkout(self):
-        page = payment_shop_page(settings={"enabled": False, "test_mode": True, "activation_price": "45.00", "renewal_price": "45.00", "fee_percent": "2.00", "fee_fixed": "0.30"})
+    def test_payment_shop_is_direct_instance_renewal_with_horizontal_payment_cards(self):
+        page = payment_shop_page(settings={"enabled": False, "test_mode": True, "renewal_price": "45.00", "fee_percent": "2.00", "fee_fixed": "0.30"})
 
         self.assertIn("本地模拟付款", page)
         self.assertIn("不会扣款", page)
-        self.assertIn('name="kind" value="activation"', page)
-        self.assertIn('name="kind" value="renewal"', page)
+        self.assertIn('name="activation_code"', page)
+        self.assertIn('name="method" value="alipay"', page)
+        self.assertIn('name="method" value="wxpay"', page)
+        self.assertIn("payment-method-options", page)
+        self.assertNotIn('name="kind" value=', page)
         self.assertIn("¥45.00", page)
         self.assertIn("手续费 ¥1.20", page)
         self.assertIn("应付 ¥46.20", page)
         self.assertNotIn('name="method" required disabled', page)
-        self.assertIn("创建模拟订单", page)
-        self.assertIn("action=\"/buy\"", page)
+        self.assertIn("模拟在线续期", page)
+        self.assertIn('action="/renew/pay"', page)
         self.assertNotIn("管理员登录", page)
 
         live_page = payment_shop_page(settings={"enabled": False, "test_mode": False})
-        self.assertIn('name="method" required disabled', live_page)
-        self.assertNotIn("模拟付款成功", live_page)
+        self.assertIn('name="method" value="alipay" checked required disabled', live_page)
+        self.assertIn("在线支付暂未开放", live_page)
+        self.assertNotIn("模拟在线续期", live_page)
 
     def test_payment_order_page_offers_local_simulation_only_when_requested(self):
         order = {
@@ -69,6 +76,43 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("模拟付款成功", test_page)
         self.assertIn("action=\"/payments/test/confirm\"", test_page)
 
+    def test_wechat_checkout_explains_qr_scan_and_amount(self):
+        page = payment_order_page({
+            "order_no": "b" * 32,
+            "kind": "renewal",
+            "kind_label": "雷达在线续期",
+            "days": 30,
+            "base_amount": 45,
+            "fee_amount": 1.2,
+            "amount": 46.2,
+            "status": "pending",
+            "method": "wxpay",
+        }, qr_svg="PHN2Zz48L3N2Zz4=", payment_method="wxpay")
+
+        self.assertIn("微信扫码支付", page)
+        self.assertIn("打开微信，扫一扫下方二维码", page)
+        self.assertIn("¥46.20", page)
+        self.assertIn("我已完成支付，检查状态", page)
+        self.assertIn("本页每 5 秒自动检查付款状态", page)
+
+    def test_payment_renewal_result_shows_instance_expiry_without_card(self):
+        page = payment_order_page({
+            "order_no": "c" * 32,
+            "kind": "renewal",
+            "kind_label": "雷达在线续期",
+            "days": 30,
+            "amount": 45,
+            "status": "fulfilled",
+            "target_license_id": "license-1",
+            "address": "radar.example.test:21559",
+            "expires_at": "2027-01-20T12:00:00+00:00",
+        })
+
+        self.assertIn("续期已完成", page)
+        self.assertIn("radar.example.test:21559", page)
+        self.assertIn("新到期时间", page)
+        self.assertNotIn("卡密已生成", page)
+
     def test_payment_order_result_displays_card_after_callback_fulfills_order(self):
         page = payment_order_page({
             "order_no": "a" * 32,
@@ -84,7 +128,7 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("支付完成", page)
         self.assertIn("CRE30AB-AAAA-BBBB-CCCC", page)
         self.assertIn('data-copy="payment-code"', page)
-        self.assertIn("前往开通雷达", page)
+        self.assertIn("返回卡密续期", page)
         self.assertIn("手续费 ¥1.00", page)
 
     def test_redeem_page_renders_safe_node_choices_and_live_rate_labels(self):

@@ -36,6 +36,42 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
             cls.controller.db.close()
             sys.modules.pop("cluster_controller_postgres_tested", None)
 
+    def create_online_renewal_fixture(self, suffix, *, instance_status="active", license_status="used", expiry=None):
+        app = self.controller
+        activation_code = "CRE30XX-" + suffix[:4].upper() + "-" + suffix[4:8].upper() + "-" + suffix[8:12].upper()
+        license_id = "payment-license-" + suffix
+        node_id = "payment-node-" + suffix
+        instance_id = "payment-instance-" + suffix
+        created_at = app.now_utc().isoformat(timespec="seconds")
+        expiry = expiry or (app.now_utc() + timedelta(days=5))
+        with app.db_lock, app.db.transaction():
+            app.db.execute(
+                "insert into nodes(id,name,api_url,token_hash,public_ip,created_at) values(%s,%s,%s,%s,%s,%s)",
+                (node_id, "Online renewal test node", "http://127.0.0.1:8081", suffix, "127.0.0.1", created_at),
+            )
+            app.db.execute(
+                "insert into licenses(id,code_hash,code_prefix,days,kind,status,created_at) values(%s,%s,%s,30,'activation',%s,%s)",
+                (license_id, app.license_digest(activation_code), app.license_prefix(activation_code), license_status, created_at),
+            )
+            app.db.execute(
+                """insert into instances(id,license_id,node_id,status,address,expires_at,created_at)
+                   values(%s,%s,%s,%s,%s,%s,%s)""",
+                (instance_id, license_id, node_id, instance_status, "radar.example.test:21559", expiry.isoformat(timespec="seconds"), created_at),
+            )
+        return activation_code, license_id, node_id, instance_id, expiry
+
+    def remove_online_renewal_fixture(self, license_id, node_id, instance_id):
+        app = self.controller
+        with app.db_lock, app.db.transaction():
+            orders = app.db.execute("select order_no from payment_orders where target_license_id=%s", (license_id,)).fetchall()
+            order_numbers = [row[0] for row in orders]
+            if order_numbers:
+                app.db.execute("delete from audit_logs where target_id=any(%s)", (order_numbers,))
+                app.db.execute("delete from payment_orders where target_license_id=%s", (license_id,))
+            app.db.execute("delete from instances where id=%s", (instance_id,))
+            app.db.execute("delete from licenses where id=%s", (license_id,))
+            app.db.execute("delete from nodes where id=%s", (node_id,))
+
     def test_epay_callback_checks_amount_and_duplicate_callback_issues_one_card(self):
         app = self.controller
         suffix = uuid.uuid4().hex
@@ -135,11 +171,13 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
                 if license_id:
                     app.db.execute("delete from licenses where id=%s", (license_id,))
 
-    def test_local_purchase_stores_base_fee_and_total_for_30_day_card(self):
+    def test_local_online_renewal_creates_order_for_existing_instance(self):
         app = self.controller
+        suffix = uuid.uuid4().hex
+        activation_code, license_id, node_id, instance_id, _ = self.create_online_renewal_fixture(suffix)
         request = app.Handler.__new__(app.Handler)
-        request.path = "/buy"
-        body = b"kind=activation&method=wxpay"
+        request.path = "/renew/pay"
+        body = f"activation_code={activation_code}&method=wxpay".encode()
         request.rfile = io.BytesIO(body)
         request.headers = {"Content-Length": str(len(body))}
         request.response_headers = {}
@@ -155,7 +193,6 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
                 "PAYMENT_SETTINGS",
                 {
                     "enabled": False,
-                    "activation_price": "45.00",
                     "renewal_price": "40.00",
                     "fee_percent": "2.00",
                     "fee_fixed": "0.30",
@@ -166,21 +203,87 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
             order_no = request.response_headers["Location"].split("order=", 1)[1]
             with app.db_lock:
                 order = app.db.execute(
-                    "select provider,kind,days,base_amount,fee_amount,amount,method from payment_orders where order_no=%s",
+                    "select provider,kind,days,base_amount,fee_amount,amount,method,target_license_id from payment_orders where order_no=%s",
                     (order_no,),
                 ).fetchone()
-            self.assertEqual(order, ("test", "activation", 30, Decimal("45.00"), Decimal("1.20"), Decimal("46.20"), "wxpay"))
+            self.assertEqual(order, ("test", "renewal", 30, Decimal("40.00"), Decimal("1.10"), Decimal("41.10"), "wxpay", license_id))
         finally:
-            if request.response_headers.get("Location"):
-                order_no = request.response_headers["Location"].split("order=", 1)[1]
-                with app.db_lock, app.db.transaction():
-                    app.db.execute("delete from payment_orders where order_no=%s", (order_no,))
+            self.remove_online_renewal_fixture(license_id, node_id, instance_id)
+
+    def test_online_renewal_payment_extends_instance_once_on_repeated_confirmation(self):
+        app = self.controller
+        suffix = uuid.uuid4().hex
+        _, license_id, node_id, instance_id, original_expiry = self.create_online_renewal_fixture(suffix)
+        order_no = suffix
+        created_at = app.now_utc().isoformat(timespec="seconds")
+        with app.db_lock, app.db.transaction():
+            app.db.execute(
+                """insert into payment_orders(order_no,provider,kind,days,base_amount,fee_amount,amount,currency,method,status,target_license_id,created_at)
+                   values(%s,'test','renewal',30,45.00,0.00,45.00,'CNY','alipay','pending',%s,%s)""",
+                (order_no, license_id, created_at),
+            )
+
+        try:
+            with unittest.mock.patch.object(app, "PAYMENT_TEST_MODE", True):
+                self.assertEqual(app.settle_test_payment(order_no), "success")
+                self.assertEqual(app.settle_test_payment(order_no), "success")
+            with app.db_lock:
+                order = app.db.execute(
+                    "select status,provider_trade_no,fulfilled_license_id from payment_orders where order_no=%s",
+                    (order_no,),
+                ).fetchone()
+                instance = app.db.execute("select status,expires_at from instances where id=%s", (instance_id,)).fetchone()
+                license_count = app.db.execute("select count(*) from licenses where id=%s", (license_id,)).fetchone()[0]
+                audit_count = app.db.execute("select count(*) from audit_logs where target_id=%s and action='payment_renewal_completed'", (order_no,)).fetchone()[0]
+            self.assertEqual(order, ("fulfilled", "local-test-" + order_no, None))
+            self.assertEqual(instance, ("active", (original_expiry + timedelta(days=30)).isoformat(timespec="seconds")))
+            self.assertEqual(license_count, 1)
+            self.assertEqual(audit_count, 1)
+        finally:
+            self.remove_online_renewal_fixture(license_id, node_id, instance_id)
+
+    def test_online_renewal_restores_an_expired_instance_after_payment(self):
+        app = self.controller
+        suffix = uuid.uuid4().hex
+        expiry = app.now_utc() - timedelta(days=1)
+        _, license_id, node_id, instance_id, _ = self.create_online_renewal_fixture(
+            suffix, instance_status="expired", license_status="expired", expiry=expiry,
+        )
+        order_no = suffix
+        created_at = app.now_utc().isoformat(timespec="seconds")
+        renewed_at = app.now_utc().replace(microsecond=0)
+        with app.db_lock, app.db.transaction():
+            app.db.execute(
+                """insert into payment_orders(order_no,provider,kind,days,base_amount,fee_amount,amount,currency,method,status,target_license_id,created_at)
+                   values(%s,'test','renewal',30,45.00,0.00,45.00,'CNY','wxpay','pending',%s,%s)""",
+                (order_no, license_id, created_at),
+            )
+
+        try:
+            with unittest.mock.patch.object(app, "PAYMENT_TEST_MODE", True), \
+                 unittest.mock.patch.object(app, "now_utc", return_value=renewed_at), \
+                 unittest.mock.patch.object(app, "node_request", return_value=(200, {})) as start_request:
+                self.assertEqual(app.settle_test_payment(order_no), "success")
+                start_request.assert_called_once_with(
+                    {"id": node_id, "api_url": "http://127.0.0.1:8081"},
+                    "POST",
+                    f"/v1/instances/{instance_id}/start",
+                )
+            with app.db_lock:
+                instance = app.db.execute("select status,expires_at from instances where id=%s", (instance_id,)).fetchone()
+                activation_status = app.db.execute("select status from licenses where id=%s", (license_id,)).fetchone()[0]
+            self.assertEqual(instance, ("active", (renewed_at + timedelta(days=30)).isoformat(timespec="seconds")))
+            self.assertEqual(activation_status, "used")
+        finally:
+            self.remove_online_renewal_fixture(license_id, node_id, instance_id)
 
     def test_gateway_timeout_keeps_order_pending_and_sends_customer_to_status_page(self):
         app = self.controller
-        body = b"kind=activation&method=wxpay"
+        suffix = uuid.uuid4().hex
+        activation_code, license_id, node_id, instance_id, _ = self.create_online_renewal_fixture(suffix)
+        body = f"activation_code={activation_code}&method=wxpay".encode()
         request = app.Handler.__new__(app.Handler)
-        request.path = "/buy"
+        request.path = "/renew/pay"
         request.rfile = io.BytesIO(body)
         request.headers = {"Content-Length": str(len(body))}
         request.response_headers = {}
@@ -198,7 +301,6 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
                 "merchant_id": "test-merchant",
                 "epay_version": "v1",
                 "merchant_key": "test-key",
-                "activation_price": "45.00",
                 "renewal_price": "40.00",
                 "fee_percent": "0.00",
                 "fee_fixed": "0.00",
@@ -220,10 +322,9 @@ class PostgreSqlIntegrationTests(unittest.TestCase):
                     "select status,failure_reason,amount from payment_orders where order_no=%s",
                     (order_no,),
                 ).fetchone()
-            self.assertEqual(order, ("pending", "gateway_timeout", Decimal("45.00")))
+            self.assertEqual(order, ("pending", "gateway_timeout", Decimal("40.00")))
         finally:
-            with app.db_lock, app.db.transaction():
-                app.db.execute("delete from payment_orders where order_no=%s", (order_no,))
+            self.remove_online_renewal_fixture(license_id, node_id, instance_id)
 
     def test_shared_connection_survives_sequential_controller_queries(self):
         app = self.controller

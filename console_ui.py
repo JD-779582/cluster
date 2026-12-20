@@ -250,7 +250,7 @@ def customer_page(mode, message, results, error, node_options=(), renewal_instan
           <nav class="customer-switch" aria-label="服务类型">
             <a href="/"{current_open}>开通雷达</a>
             <a href="/renew"{current_renew}>续期雷达</a>
-            <a href="/buy">购买卡密</a>
+            <a href="/renew/pay">在线续期</a>
           </nav>
         </div>
       </header>
@@ -284,58 +284,62 @@ def customer_page(mode, message, results, error, node_options=(), renewal_instan
     </div>""")
 
 
-def payment_shop_page(message="", error=False, settings=None):
+def payment_shop_page(message="", error=False, settings=None, activation_code=""):
     settings = settings or {}
     test_mode = bool(settings.get("test_mode"))
     enabled = test_mode or bool(settings.get("enabled"))
     availability = (
-        '<p class="payment-availability"><span class="state warn">本地模拟付款</span>不会扣款，仅用于测试订单和卡密发放。</p>'
+        '<p class="payment-availability"><span class="state warn">本地模拟付款</span>不会扣款，仅用于测试续期订单。</p>'
         if test_mode else
-        '<p class="payment-availability"><span class="state good">在线支付可用</span>付款成功后自动生成卡密。</p>'
+        '<p class="payment-availability"><span class="state good">在线支付可用</span>付款成功后自动延长实例有效期。</p>'
         if enabled else
-        '<p class="payment-availability"><span class="state warn">在线支付暂未开放</span>可返回开通页或续期页使用已有卡密。</p>'
+        '<p class="payment-availability"><span class="state warn">在线支付暂未开放</span>可使用续费卡密续期。</p>'
     )
     disabled = "" if enabled else " disabled"
-    activation_fee, activation_total = calculate_payment_total(
-        settings.get("activation_price", "45.00"), settings.get("fee_percent", "0"), settings.get("fee_fixed", "0"),
-    )
     renewal_fee, renewal_total = calculate_payment_total(
         settings.get("renewal_price", "45.00"), settings.get("fee_percent", "0"), settings.get("fee_fixed", "0"),
     )
-    return document("购买卡密", f"""<div class="customer-app-shell">
+    return document("在线续期", f"""<div class="customer-app-shell">
       <header class="customer-topbar"><div class="customer-topbar-inner">
         <a class="brand brand-link" href="/"><span class="brand-mark" aria-hidden="true"></span><span>云汐雷达 Yunsea</span></a>
         <span class="customer-brand-note">共享雷达接入服务</span>
-        <nav class="customer-switch" aria-label="服务类型"><a href="/">开通雷达</a><a href="/renew">续期雷达</a><a href="/buy" aria-current="page">购买卡密</a></nav>
+        <nav class="customer-switch" aria-label="服务类型"><a href="/">开通雷达</a><a href="/renew">卡密续期</a><a href="/renew/pay" aria-current="page">在线续期</a></nav>
       </div></header>
-      <main class="customer-main payment-shop">
-        <section class="customer-intro"><p class="customer-overline">卡密购买</p><h1>购买雷达服务卡密</h1><p>选择卡密用途并完成付款，支付确认后会在此显示卡密。</p></section>
+      <main class="customer-main payment-shop renewal-checkout">
+        <section class="customer-intro"><p class="customer-overline">雷达服务 / 在线续期</p><h1>在线续期雷达</h1><p>验证开通卡密后直接延长对应实例，无需兑换续费卡密。</p></section>
         {notice(message, error)}
         {availability}
-        <form class="payment-order-form" method="post" action="/buy">
-          <fieldset><legend>选择卡密</legend>
-            <label class="payment-choice"><input type="radio" name="kind" value="activation" checked><span><strong>开通卡密</strong><small>服务 ¥{activation_total - activation_fee:.2f} + 手续费 ¥{activation_fee:.2f} · 30 天</small></span><b>应付 ¥{activation_total:.2f}</b></label>
-            <label class="payment-choice"><input type="radio" name="kind" value="renewal"><span><strong>续费卡密</strong><small>服务 ¥{renewal_total - renewal_fee:.2f} + 手续费 ¥{renewal_fee:.2f} · 30 天</small></span><b>应付 ¥{renewal_total:.2f}</b></label>
+        <form class="payment-order-form" method="post" action="/renew/pay">
+          <label class="activation-code-field">开通卡密<input name="activation_code" value="{escape(activation_code, quote=True)}" autocomplete="off" spellcheck="false" placeholder="CRE30XX-XXXX-XXXX-XXXX" required><small>可续期未到期或已到期但容器仍保留的实例</small></label>
+          <section class="renewal-price-card"><span>续期套餐</span><strong>30 天</strong><p>服务 ¥{renewal_total - renewal_fee:.2f} · 手续费 ¥{renewal_fee:.2f}</p><b>应付 ¥{renewal_total:.2f}</b></section>
+          <fieldset class="payment-methods">
+            <legend>支付方式</legend>
+            <div class="payment-method-options">
+              <label class="payment-method-choice"><input type="radio" name="method" value="alipay" checked required{disabled}><span class="payment-method-icon alipay" aria-hidden="true">支</span><span class="payment-method-copy"><strong>支付宝</strong><small>使用支付宝付款</small></span></label>
+              <label class="payment-method-choice"><input type="radio" name="method" value="wxpay" required{disabled}><span class="payment-method-icon wechat" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.5 3.5c-4 0-7.2 2.6-7.2 5.9 0 1.9 1.1 3.6 2.8 4.7l-.7 2.4 2.7-1.3c.8.2 1.6.3 2.4.3h.5a5.1 5.1 0 0 1-.3-1.7c0-3.1 2.8-5.6 6.3-5.6h.7c-.6-2.7-3.5-4.7-7.2-4.7Z"/><path d="M22 13.5c0-2.7-2.7-4.8-5.9-4.8s-5.9 2.1-5.9 4.8 2.7 4.8 5.9 4.8c.7 0 1.3-.1 1.9-.3l2.2 1-.6-1.9c1.5-.9 2.4-2.1 2.4-3.6Z"/></svg></span><span class="payment-method-copy"><strong>微信支付</strong><small>使用微信扫码付款</small></span></label>
+            </div>
           </fieldset>
-          <label class="payment-method-label">支付方式
-            <select name="method" required{disabled}><option value="alipay">支付宝</option><option value="wxpay">微信支付</option></select>
-          </label>
-          <button type="submit" class="payment-submit"{disabled}>{'创建模拟订单' if test_mode else '创建订单并前往付款'}</button>
-          <p class="helper">请在订单返回页面领取卡密，再前往开通或续期页面使用。卡密仅显示给持有订单链接的访问者。</p>
+          <button type="submit" class="payment-submit"{disabled}>{'模拟在线续期' if test_mode else '确认并前往付款'}</button>
+          <p class="helper">支付完成后，实例到期时间会增加 30 天。开通新实例仍使用开通卡密。</p>
         </form>
       </main>
     </div>""")
 
 
-def payment_order_page(order, code="", error="", qr_svg="", auto_refresh=True, test_mode=False):
+def payment_order_page(order, code="", error="", qr_svg="", auto_refresh=True, test_mode=False, payment_method=""):
     status_labels = {"pending": "等待支付确认", "fulfilled": "支付完成", "failed": "订单失败", "expired": "订单已过期"}
     status = str(order.get("status", "pending"))
-    is_paid = status == "fulfilled" and bool(code)
+    is_paid = status == "fulfilled"
+    renewal_payment = bool(order.get("target_license_id"))
     result = ""
+    payment_method = payment_method or order.get("method", "")
     if is_paid:
-        destination = "/" if order.get("kind") == "activation" else "/renew"
-        label = "前往开通雷达" if order.get("kind") == "activation" else "前往续期雷达"
-        result = f'''<section class="payment-delivery"><p>卡密已生成，请复制保存。</p><code class="mono" id="payment-code">{escape(code)}</code><button type="button" class="secondary copy" data-copy="payment-code">复制卡密</button><a class="button" href="{destination}">{label}</a></section>'''
+        if renewal_payment:
+            result = f'''<section class="payment-delivery payment-renewal-complete"><p class="payment-success-mark">续期已完成</p><p>该实例的到期时间已延长 {int(order.get('days', 30))} 天。</p><dl><div><dt>雷达地址</dt><dd class="mono">{escape(str(order.get('address') or '—'))}</dd></div><div><dt>新到期时间</dt><dd>{escape(display_time(order.get('expires_at')))}</dd></div></dl><a class="button" href="/renew">返回续期页面</a></section>'''
+        elif code:
+            result = f'''<section class="payment-delivery"><p>卡密已生成，请复制保存。</p><code class="mono" id="payment-code">{escape(code)}</code><button type="button" class="secondary copy" data-copy="payment-code">复制卡密</button><a class="button" href="/renew">返回卡密续期</a></section>'''
+        else:
+            result = '<section class="payment-delivery"><p class="payment-success-mark">支付已完成</p><p>订单关联的交付内容暂不可读取，请联系管理员并提供订单编号。</p></section>'
     elif status == "pending":
         qr = f'<img class="payment-qr" src="data:image/svg+xml;base64,{qr_svg}" alt="易支付二维码">' if qr_svg else ""
         refresh_script = '<script>window.setTimeout(function(){window.location.reload()},5000)</script>' if auto_refresh else ""
@@ -343,6 +347,23 @@ def payment_order_page(order, code="", error="", qr_svg="", auto_refresh=True, t
             result = f'''<section class="payment-pending"><p class="payment-test-notice">本地测试模式，不会产生真实扣款。</p>
               <form method="post" action="/payments/test/confirm"><input type="hidden" name="order_no" value="{escape(str(order.get('order_no', '')), quote=True)}"><button type="submit">模拟付款成功</button></form>
             </section>'''
+        elif payment_method == "wxpay" and qr_svg:
+            amount = float(order.get("amount", 0))
+            result = f'''<section class="wechat-payment-layout">
+              <div class="wechat-scan-panel">
+                <div class="wechat-scan-heading"><span class="payment-method-icon wechat" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.5 3.5c-4 0-7.2 2.6-7.2 5.9 0 1.9 1.1 3.6 2.8 4.7l-.7 2.4 2.7-1.3c.8.2 1.6.3 2.4.3h.5a5.1 5.1 0 0 1-.3-1.7c0-3.1 2.8-5.6 6.3-5.6h.7c-.6-2.7-3.5-4.7-7.2-4.7Z"/><path d="M22 13.5c0-2.7-2.7-4.8-5.9-4.8s-5.9 2.1-5.9 4.8 2.7 4.8 5.9 4.8c.7 0 1.3-.1 1.9-.3l2.2 1-.6-1.9c1.5-.9 2.4-2.1 2.4-3.6Z"/></svg></span><div><h2>微信扫码支付</h2><p>打开微信，扫一扫下方二维码</p></div></div>
+                <div class="wechat-qr-frame">{qr}</div>
+                <p class="wechat-scan-caption">请使用微信扫码完成续期付款</p>
+              </div>
+              <aside class="wechat-order-panel">
+                <span class="payment-status-indicator"><i></i>等待支付确认</span>
+                <p class="wechat-order-label">雷达服务在线续期</p>
+                <strong class="wechat-order-amount">¥{amount:.2f}</strong>
+                <dl class="wechat-order-details"><div><dt>续期时长</dt><dd>{int(order.get('days', 30))} 天</dd></div><div><dt>服务金额</dt><dd>¥{float(order.get('base_amount', amount)):.2f}</dd></div><div><dt>手续费</dt><dd>¥{float(order.get('fee_amount', 0)):.2f}</dd></div><div><dt>订单编号</dt><dd class="mono">{escape(str(order.get('order_no', '')))}</dd></div></dl>
+                <p class="wechat-poll-note">本页每 5 秒自动检查付款状态，完成付款后会显示续期结果</p>
+                <button type="button" class="secondary wechat-refresh" onclick="window.location.reload()">我已完成支付，检查状态</button>
+              </aside>
+            </section>{refresh_script}'''
         else:
             result = f'<section class="payment-pending">{qr}<p class="helper">支付平台确认后，页面会自动更新。请勿重复付款。</p></section>{refresh_script}'
     elif error:
@@ -356,14 +377,15 @@ def payment_order_page(order, code="", error="", qr_svg="", auto_refresh=True, t
         )
     else:
         summary = f"{int(order.get('days', 30))} 天 · ¥{float(order.get('amount', 0)):.2f}"
-    return document("支付结果", f"""<div class="customer-app-shell">
+    title = "微信扫码支付" if status == "pending" and payment_method == "wxpay" else "支付结果"
+    return document(title, f"""<div class="customer-app-shell">
       <header class="customer-topbar"><div class="customer-topbar-inner"><a class="brand brand-link" href="/"><span class="brand-mark" aria-hidden="true"></span><span>云汐雷达 Yunsea</span></a><span class="customer-brand-note">支付订单</span></div></header>
-      <main class="customer-main payment-order-result">
+      <main class="customer-main payment-order-result{' wechat-payment-result' if status == 'pending' and payment_method == 'wxpay' else ''}">
         <p class="customer-overline">订单 {escape(str(order.get('order_no', '')))}</p>
-        <h1>{'支付完成' if is_paid else escape(status_labels.get(status, '订单状态'))}</h1>
+        <h1>{'续期完成' if is_paid and renewal_payment else '支付完成' if is_paid else '等待支付确认' if payment_method == 'wxpay' and status == 'pending' else escape(status_labels.get(status, '订单状态'))}</h1>
         <p class="payment-order-summary">{escape(str(order.get('kind_label', '雷达服务')))} · {summary}</p>
         {result}
-        <p class="helper"><a href="/buy">返回购买卡密</a>　<a href="/">开通兑换</a></p>
+        <p class="helper"><a href="/renew/pay">返回在线续期</a>　<a href="/">开通雷达</a></p>
       </main>
     </div>""")
 
@@ -812,7 +834,6 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
     merchant_id = escape(str(payment_config.get("merchant_id", "")), quote=True)
     epay_version = str(payment_config.get("epay_version", "v1"))
     enabled_checked = " checked" if payment_config.get("enabled") else ""
-    activation_price = escape(str(payment_config.get("activation_price", "45.00")), quote=True)
     renewal_price = escape(str(payment_config.get("renewal_price", "45.00")), quote=True)
     fee_percent = escape(str(payment_config.get("fee_percent", "0.00")), quote=True)
     fee_fixed = escape(str(payment_config.get("fee_fixed", "0.00")), quote=True)
@@ -825,10 +846,11 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
     )
     order_status_labels = {"pending": "待支付", "fulfilled": "已完成", "failed": "失败", "expired": "已过期"}
     payment_rows = []
-    for order_no, kind, days, base_amount, fee_amount, amount, method, status, trade_no, failure_reason, created_at, paid_at in payment_orders:
+    for order_no, kind, days, base_amount, fee_amount, amount, method, status, trade_no, failure_reason, created_at, paid_at, target_license_id in payment_orders:
+        product = "实例续期" if target_license_id else ("开通卡密" if kind == "activation" else "续费卡密")
         payment_rows.append(f"""<tr>
           <th scope="row" class="mono" data-label="订单号">{escape(str(order_no))}</th>
-          <td data-label="商品">{"开通" if kind == "activation" else "续费"}卡密 · {int(days)} 天</td>
+          <td data-label="商品">{product} · {int(days)} 天</td>
           <td class="mono" data-label="实付">¥{float(amount):.2f}<small>手续费 ¥{float(fee_amount):.2f}</small></td>
           <td data-label="渠道">易支付 · {"支付宝" if method == "alipay" else "微信"}</td>
           <td data-label="状态"><span class="state {'good' if status == 'fulfilled' else 'warn' if status == 'pending' else 'bad'}">{escape(order_status_labels.get(status, str(status)))}</span>{f'<small>{escape(str(failure_reason))}</small>' if failure_reason else ''}</td>
@@ -847,25 +869,43 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
       <div class="page-heading"><div><p class="eyebrow">收款与订单</p><h1>支付管理</h1><p class="page-description">配置易支付、套餐价格和用户承担的手续费，并查看付款记录</p></div><a class="secondary button" href="{page_routes['payments']}">刷新数据</a></div>
       {notice(message, error)}
       {payment_warning}
-      <form class="panel payment-settings-form" method="post" action="/admin">{csrf}
+      <form class="payment-settings-form" method="post" action="/admin">{csrf}
         <input type="hidden" name="action" value="save_payment_settings">
-        <div class="table-toolbar"><div><h2>易支付配置</h2><span class="helper">密钥只写入控制器的受限权限数据卷，不会回显</span></div><label class="payment-enable"><input type="checkbox" name="enabled" value="1"{enabled_checked}> 启用在线付款</label></div>
-        <div class="form-grid payment-provider-grid">
-          <label>网关地址<input type="url" name="gateway_url" value="{gateway_url}" placeholder="https://pay.example.com"></label>
-          <label>商户号<input name="merchant_id" value="{merchant_id}" autocomplete="off"></label>
-          <label>易支付接口版本<select name="epay_version">{version_options}</select></label>
-          <label>开通卡密价格（30 天，CNY）<input type="number" name="activation_price" min="0.01" max="100000" step="0.01" value="{activation_price}" required></label>
-          <label>续费卡密价格（30 天，CNY）<input type="number" name="renewal_price" min="0.01" max="100000" step="0.01" value="{renewal_price}" required></label>
-          <label>手续费比例（%）<input type="number" name="fee_percent" min="0" max="100" step="0.01" value="{fee_percent}" required></label>
-          <label>固定手续费（CNY）<input type="number" name="fee_fixed" min="0" max="100000" step="0.01" value="{fee_fixed}" required></label>
-          <label>易支付请求超时（秒）<input type="number" name="request_timeout_seconds" min="5" max="120" step="1" value="{request_timeout}" required></label>
-          <label class="payment-secret-field">v1 商户密钥<input type="password" name="merchant_key" autocomplete="new-password" placeholder="{escape(merchant_key_hint, quote=True)}"></label>
-          <label class="payment-secret-field">v2 商户私钥<textarea name="private_key" rows="4" autocomplete="off" placeholder="{escape(private_key_hint, quote=True)}"></textarea></label>
-          <label class="payment-secret-field">v2 平台公钥<textarea name="platform_public_key" rows="4" autocomplete="off" placeholder="{escape(platform_key_hint, quote=True)}"></textarea></label>
-          <label>异步通知地址<input class="mono" readonly value="{notify_url}"></label>
-          <label>同步返回地址<input class="mono" readonly value="{return_url}"></label>
+        <div class="payment-settings-grid">
+          <section class="panel payment-settings-section payment-channel-section">
+            <header class="payment-section-heading"><div><p class="eyebrow">渠道连接</p><h2>易支付</h2><p class="helper">配置网关和商户，支持 v1 与 v2 签名</p></div><label class="payment-enable"><input type="checkbox" name="enabled" value="1"{enabled_checked}> 启用在线续期</label></header>
+            <div class="form-grid payment-channel-fields">
+              <label>网关地址<input type="url" name="gateway_url" value="{gateway_url}" placeholder="https://pay.example.com"></label>
+              <label>商户号<input name="merchant_id" value="{merchant_id}" autocomplete="off"></label>
+              <label>接口版本<select name="epay_version">{version_options}</select></label>
+            </div>
+          </section>
+          <section class="panel payment-settings-section">
+            <header class="payment-section-heading"><div><p class="eyebrow">续期套餐</p><h2>30 天在线续期</h2><p class="helper">客户付款后直接延长实例到期时间</p></div></header>
+            <div class="form-grid payment-price-fields">
+              <label>服务价格（CNY）<input type="number" name="renewal_price" min="0.01" max="100000" step="0.01" value="{renewal_price}" required></label>
+              <label>手续费比例（%）<input type="number" name="fee_percent" min="0" max="100" step="0.01" value="{fee_percent}" required></label>
+              <label>固定手续费（CNY）<input type="number" name="fee_fixed" min="0" max="100000" step="0.01" value="{fee_fixed}" required></label>
+              <label>请求超时（秒）<input type="number" name="request_timeout_seconds" min="5" max="120" step="1" value="{request_timeout}" required></label>
+            </div>
+          </section>
+          <section class="panel payment-settings-section payment-callback-section">
+            <header class="payment-section-heading"><div><p class="eyebrow">网关回调</p><h2>回调地址</h2><p class="helper">在易支付平台配置异步通知地址</p></div></header>
+            <div class="form-grid payment-callback-fields">
+              <label>异步通知<input class="mono" readonly value="{notify_url}"></label>
+              <label>同步返回<input class="mono" readonly value="{return_url}"></label>
+            </div>
+          </section>
+          <details class="panel payment-key-section">
+            <summary>签名密钥 <span class="helper">保存后不会再次显示，空白表示保留现有密钥</span></summary>
+            <div class="form-grid payment-key-fields">
+              <label>v1 商户密钥<input type="password" name="merchant_key" autocomplete="new-password" placeholder="{escape(merchant_key_hint, quote=True)}"></label>
+              <label>v2 商户私钥<textarea name="private_key" rows="4" autocomplete="off" placeholder="{escape(private_key_hint, quote=True)}"></textarea></label>
+              <label>v2 平台公钥<textarea name="platform_public_key" rows="4" autocomplete="off" placeholder="{escape(platform_key_hint, quote=True)}"></textarea></label>
+            </div>
+          </details>
         </div>
-        <div class="form-actions"><button>保存支付配置</button><p class="helper">本页先启用 30 天卡密套餐。付款回调验签、商户号和金额通过后才会生成卡密。</p></div>
+        <div class="form-actions payment-save-actions"><button>保存支付设置</button><p class="helper">服务价格与手续费会在客户确认付款前分别展示。</p></div>
       </form>
       <section class="panel data-section"><div class="table-toolbar"><div><h2>最近支付订单</h2><span class="helper">最近 {len(payment_orders)} 笔</span></div></div>{payments_table}</section>"""
 

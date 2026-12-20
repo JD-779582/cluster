@@ -304,9 +304,10 @@ create table if not exists payment_orders (
   amount numeric(12,2) not null, currency text not null default 'CNY',
   method text not null, status text not null default 'pending', provider_trade_no text unique,
   payment_url text not null default '', payment_qr_payload text not null default '', fulfilled_license_id text references licenses(id),
-  failure_reason text not null default '', created_at timestamptz not null, paid_at timestamptz
+  target_license_id text references licenses(id), failure_reason text not null default '', created_at timestamptz not null, paid_at timestamptz
 )
 """)
+    cursor.execute("alter table payment_orders add column if not exists target_license_id text references licenses(id)")
     cursor.execute("alter table payment_orders add column if not exists base_amount numeric(12,2) not null default 0")
     cursor.execute("alter table payment_orders add column if not exists fee_amount numeric(12,2) not null default 0")
     cursor.execute("alter table payment_orders add column if not exists payment_qr_payload text not null default ''")
@@ -362,13 +363,13 @@ def save_node_secrets():
 def fulfill_payment_order(order_no, provider, trade_no, paid_amount=None, paid_method=None):
     with db_lock, db.transaction():
         order = db.execute(
-            """select kind,days,amount,method,status,provider_trade_no
+            """select kind,days,amount,method,status,provider_trade_no,target_license_id
                from payment_orders where order_no=%s and provider=%s for update""",
             (order_no, provider),
         ).fetchone()
         if not order:
             raise ValueError("payment order not found")
-        kind, days, amount, method, status, stored_trade_no = order
+        kind, days, amount, method, status, stored_trade_no, target_license_id = order
         if paid_amount is not None and Decimal(str(amount)) != paid_amount:
             raise ValueError("payment amount does not match order")
         if paid_method is not None and paid_method != method:
@@ -380,22 +381,62 @@ def fulfill_payment_order(order_no, provider, trade_no, paid_amount=None, paid_m
         if status != "pending":
             raise ValueError("payment order is not payable")
 
-        license_id = secrets.token_hex(16)
-        raw_code = generate_card_code(kind, int(days))
-        created_at = now_utc().isoformat(timespec="seconds")
-        db.execute(
-            """insert into licenses(id,code_hash,code_prefix,code_encrypted,days,kind,status,created_at)
-               values(%s,%s,%s,%s,%s,%s,'new',%s)""",
-            (license_id, card_digest(raw_code), card_prefix(raw_code), encrypt_card_code(raw_code), int(days), kind, created_at),
-        )
+        now = now_utc()
+        fulfilled_license_id = None
+        if target_license_id:
+            target = db.execute(
+                """select i.id,i.expires_at,i.status,i.node_id,n.api_url,l.status from licenses l
+                   join instances i on i.license_id=l.id
+                   join nodes n on n.id=i.node_id
+                   where l.id=%s and l.kind='activation' and l.status in ('used','expired')
+                   and i.status in ('active','paused','expired') for update of l,i""",
+                (target_license_id,),
+            ).fetchone()
+            if not target:
+                raise ValueError("续期实例不存在或已失效")
+            instance_id, raw_expiry, instance_status, node_id, node_api_url, license_status = target
+            expiry = datetime.fromisoformat(raw_expiry) if raw_expiry else now
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            if instance_has_migration(instance_id):
+                raise ValueError("实例正在迁移，请完成迁移后重新续期")
+            restore_instance = instance_status == "expired" or expiry <= now
+            if restore_instance:
+                try:
+                    node_request({"id": node_id, "api_url": node_api_url}, "POST", f"/v1/instances/{instance_id}/start")
+                except NodeRequestError as error:
+                    if error.status == 404 and error.error_code == "instance_not_found":
+                        raise ValueError("原雷达容器已删除，无法保留原地址续期") from error
+                    raise ValueError("原雷达容器恢复失败，续期期限未修改") from error
+                except (OSError, RuntimeError) as error:
+                    raise ValueError("无法确认雷达容器已恢复，续期期限未修改") from error
+            next_expiry = (max(expiry, now) + timedelta(days=int(days))).astimezone(timezone.utc).isoformat(timespec="seconds")
+            next_status = "paused" if instance_status == "paused" and not restore_instance else "active"
+            db.execute("update instances set expires_at=%s,status=%s where id=%s", (next_expiry, next_status, instance_id))
+            if license_status == "expired":
+                db.execute("update licenses set status='used' where id=%s", (target_license_id,))
+            action = "payment_renewal_completed"
+            details = {"license_id": target_license_id, "instance_id": instance_id, "days": int(days), "restored": restore_instance}
+        else:
+            license_id = secrets.token_hex(16)
+            raw_code = generate_card_code(kind, int(days))
+            created_at = now.isoformat(timespec="seconds")
+            db.execute(
+                """insert into licenses(id,code_hash,code_prefix,code_encrypted,days,kind,status,created_at)
+                   values(%s,%s,%s,%s,%s,%s,'new',%s)""",
+                (license_id, card_digest(raw_code), card_prefix(raw_code), encrypt_card_code(raw_code), int(days), kind, created_at),
+            )
+            fulfilled_license_id = license_id
+            action = "payment_card_issued"
+            details = {"kind": kind, "days": int(days)}
         db.execute(
             """update payment_orders set status='fulfilled',provider_trade_no=%s,
                fulfilled_license_id=%s,paid_at=%s,failure_reason='' where order_no=%s""",
-            (trade_no, license_id, now_utc(), order_no),
+            (trade_no, fulfilled_license_id, now, order_no),
         )
         db.execute(
             "insert into audit_logs(actor,action,target_type,target_id,payload) values(%s,%s,%s,%s,%s::jsonb)",
-            (provider, "payment_card_issued", "payment_order", order_no, json.dumps({"kind": kind, "days": int(days)})),
+            (provider, action, "payment_order", order_no, json.dumps(details)),
         )
     return "success"
 
@@ -1547,7 +1588,7 @@ def page(mode="redeem", message="", csrf_token="", results=(), error=False, enro
             source_port,target_port,result_message,error_message
             from jobs where job_type='migrate'
             order by (status in ('pending','running','cleanup','needs_attention')) desc,created_at desc limit 50""").fetchall()
-        payment_orders = db.execute("""select order_no,kind,days,base_amount,fee_amount,amount,method,status,provider_trade_no,failure_reason,created_at,paid_at
+        payment_orders = db.execute("""select order_no,kind,days,base_amount,fee_amount,amount,method,status,provider_trade_no,failure_reason,created_at,paid_at,target_license_id
             from payment_orders order by created_at desc limit 50""").fetchall()
     with payment_settings_lock:
         payment_config = public_payment_settings(PAYMENT_SETTINGS)
@@ -1697,6 +1738,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(503, {"error": "node availability is temporarily unavailable"})
         request_path = urlsplit(self.path).path
         if request_path == "/buy":
+            self.send_response(303)
+            self.send_header("Location", "/renew/pay")
+            self.end_headers()
+            return
+        if request_path == "/renew/pay":
             return self.send_page(page("buy"))
         if request_path == "/payments/test":
             if not PAYMENT_TEST_MODE:
@@ -1706,8 +1752,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_page(page("buy", "测试订单编号无效", error=True), 400)
             with db_lock:
                 row = db.execute(
-                    """select p.order_no,p.kind,p.days,p.base_amount,p.fee_amount,p.amount,p.status,l.code_encrypted
+                    """select p.order_no,p.kind,p.days,p.base_amount,p.fee_amount,p.amount,p.status,l.code_encrypted,
+                              i.address,i.expires_at,p.method,p.target_license_id
                        from payment_orders p left join licenses l on l.id=p.fulfilled_license_id
+                       left join instances i on i.license_id=p.target_license_id
                        where p.order_no=%s and p.provider='test'""",
                     (order_no,),
                 ).fetchone()
@@ -1715,10 +1763,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_page(page("buy", "没有找到本地模拟订单", error=True), 404)
             code = decrypt_card_code(row[7]) if row[7] else ""
             order = {
-                "order_no": row[0], "kind": row[1], "kind_label": "开通卡密" if row[1] == "activation" else "续费卡密",
+                "order_no": row[0], "kind": row[1], "kind_label": "雷达在线续期" if row[1] == "renewal" else "开通卡密",
                 "days": row[2], "base_amount": row[3], "fee_amount": row[4], "amount": row[5], "status": row[6],
+                "address": row[8], "expires_at": row[9], "method": row[10],
+                "target_license_id": row[11],
             }
-            return self.send_page(payment_order_page(order, code, test_mode=True))
+            return self.send_page(payment_order_page(order, code, test_mode=True, payment_method=row[10]))
         if request_path == "/payments/return":
             query = parse_qs(urlsplit(self.path).query)
             order_no = (query.get("out_trade_no") or query.get("order") or [""])[0].strip()
@@ -1726,8 +1776,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_page(page("buy", "订单编号无效", error=True), 400)
             with db_lock:
                 row = db.execute(
-                    """select p.order_no,p.kind,p.days,p.base_amount,p.fee_amount,p.amount,p.status,p.failure_reason,l.code_encrypted,p.payment_qr_payload
+                    """select p.order_no,p.kind,p.days,p.base_amount,p.fee_amount,p.amount,p.status,p.failure_reason,l.code_encrypted,p.payment_qr_payload,
+                              i.address,i.expires_at,p.method,p.target_license_id
                        from payment_orders p left join licenses l on l.id=p.fulfilled_license_id
+                       left join instances i on i.license_id=p.target_license_id
                        where p.order_no=%s""",
                     (order_no,),
                 ).fetchone()
@@ -1737,12 +1789,13 @@ class Handler(BaseHTTPRequestHandler):
             if row[8] and not code:
                 logging.error("Could not decrypt paid card for payment order %s", order_no)
             order = {
-                "order_no": row[0], "kind": row[1], "kind_label": "开通卡密" if row[1] == "activation" else "续费卡密",
+                "order_no": row[0], "kind": row[1], "kind_label": "雷达在线续期" if row[1] == "renewal" else "开通卡密",
                 "days": row[2], "base_amount": row[3], "fee_amount": row[4], "amount": row[5],
-                "status": row[6], "failure_reason": row[7],
+                "status": row[6], "failure_reason": row[7], "address": row[10], "expires_at": row[11], "method": row[12],
+                "target_license_id": row[13],
             }
             qr_svg = qr_svg_data(row[9]) if row[9] and row[6] == "pending" else ""
-            return self.send_page(payment_order_page(order, code, qr_svg=qr_svg))
+            return self.send_page(payment_order_page(order, code, qr_svg=qr_svg, payment_method=row[12]))
         if request_path == "/payments/epay/notify":
             parameters = callback_parameters(parse_qs(urlsplit(self.path).query))
             try:
@@ -1988,7 +2041,7 @@ class Handler(BaseHTTPRequestHandler):
                     "merchant_key": form.get("merchant_key", [""])[0].strip() or previous.get("merchant_key", ""),
                     "private_key": form.get("private_key", [""])[0].strip() or previous.get("private_key", ""),
                     "platform_public_key": form.get("platform_public_key", [""])[0].strip() or previous.get("platform_public_key", ""),
-                    "activation_price": form.get("activation_price", ["45.00"])[0].strip(),
+                    "activation_price": previous.get("activation_price", "45.00"),
                     "renewal_price": form.get("renewal_price", ["45.00"])[0].strip(),
                     "fee_percent": form.get("fee_percent", [previous.get("fee_percent", "0.00")])[0].strip(),
                     "fee_fixed": form.get("fee_fixed", [previous.get("fee_fixed", "0.00")])[0].strip(),
@@ -1997,7 +2050,7 @@ class Handler(BaseHTTPRequestHandler):
                 if any(len(settings[field]) > 16384 for field in ("merchant_key", "private_key", "platform_public_key")):
                     return self.send_admin_page("支付密钥内容过长", 400)
                 try:
-                    for price_field in ("activation_price", "renewal_price"):
+                    for price_field in ("renewal_price",):
                         price = Decimal(settings[price_field])
                         if not price.is_finite() or not Decimal("0") < price <= Decimal("100000"):
                             raise ValueError("套餐价格须为 0.01–100000 元")
@@ -2347,37 +2400,78 @@ class Handler(BaseHTTPRequestHandler):
                 ),
             })
 
-        if request_path == "/buy":
+        if request_path in ("/renew/pay", "/buy"):
             with payment_settings_lock:
                 settings = dict(PAYMENT_SETTINGS)
             if not PAYMENT_TEST_MODE and not settings.get("enabled"):
-                return self.send_page(page("buy", "在线支付暂未启用，请使用卡密兑换或联系管理员", error=True), 503)
-            kind = form.get("kind", [""])[0].strip()
+                return self.send_page(page("buy", "在线支付尚未启用，请使用续费卡密或联系管理员", error=True), 503)
+            activation_code = form.get("activation_code", [""])[0].strip()
             method = form.get("method", [""])[0].strip().lower()
-            if kind not in ("activation", "renewal") or method not in ("alipay", "wxpay"):
-                return self.send_page(page("buy", "请选择有效的卡密用途和支付方式", error=True), 400)
+            if method not in ("alipay", "wxpay"):
+                return self.send_page(page("buy", "请选择支付方式", error=True, activation_code=activation_code), 400)
+            expired_container = False
+            node_for_expired_instance = None
+            with db_lock:
+                activation = find_license(activation_code, "activation")
+                if not activation:
+                    renewal_error = "开通卡密无效"
+                    target_license_id = ""
+                else:
+                    target_license_id, _activation_days, activation_status = activation
+                    instance = db.execute(
+                        """select i.id,i.expires_at,i.status,i.node_id,n.api_url
+                           from instances i join nodes n on n.id=i.node_id
+                           where i.license_id=%s order by i.created_at desc limit 1""",
+                        (target_license_id,),
+                    ).fetchone()
+                    if activation_status not in ("used", "expired") or not instance:
+                        renewal_error = "该开通卡密尚未创建雷达实例"
+                    elif instance[2] not in ("active", "paused", "expired"):
+                        renewal_error = "该实例当前无法续期，请联系管理员"
+                    else:
+                        current_expiry = datetime.fromisoformat(instance[1]) if instance[1] else now_utc()
+                        if current_expiry.tzinfo is None:
+                            current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+                        expired_container = instance[2] == "expired" or current_expiry <= now_utc()
+                        node_for_expired_instance = {"id": instance[3], "api_url": instance[4]}
+                        renewal_error = ""
+                    if not renewal_error and instance_has_migration(instance[0]):
+                        renewal_error = "该实例正在迁移，请迁移完成后再续期"
+            if renewal_error:
+                return self.send_page(page("buy", renewal_error, error=True, activation_code=activation_code), 400)
+            if expired_container:
+                try:
+                    node_request(node_for_expired_instance, "GET", f"/v1/instances/{instance[0]}")
+                except NodeRequestError as error:
+                    if error.status == 404:
+                        return self.send_page(page("buy", "原雷达容器已删除，无法保留原地址续期", error=True, activation_code=activation_code), 409)
+                    if error.status != 503 or "container is not running" not in str(error):
+                        logging.warning("Could not verify expired instance %s before online renewal: %s", instance[0], error)
+                        return self.send_page(page("buy", "无法确认原雷达容器状态，请稍后重试", error=True, activation_code=activation_code), 503)
+                except (OSError, RuntimeError) as error:
+                    logging.warning("Could not verify expired instance %s before online renewal: %s", instance[0], error)
+                    return self.send_page(page("buy", "无法连接原雷达节点，请稍后重试", error=True, activation_code=activation_code), 503)
             days = 30
-            price_field = "activation_price" if kind == "activation" else "renewal_price"
             try:
-                base_amount = Decimal(str(settings[price_field])).quantize(Decimal("0.01"))
+                base_amount = Decimal(str(settings["renewal_price"])).quantize(Decimal("0.01"))
                 fee_amount, amount = calculate_payment_total(
                     base_amount, settings.get("fee_percent", "0"), settings.get("fee_fixed", "0"),
                 )
             except (InvalidOperation, ValueError):
-                return self.send_page(page("buy", "套餐价格或手续费配置无效，请联系管理员", error=True), 503)
+                return self.send_page(page("buy", "续期价格或手续费配置无效，请联系管理员", error=True, activation_code=activation_code), 503)
             order_no = secrets.token_hex(16)
             created_at = now_utc()
             if PAYMENT_TEST_MODE:
                 try:
                     with db_lock, db.transaction():
                         db.execute(
-                            """insert into payment_orders(order_no,provider,kind,days,base_amount,fee_amount,amount,currency,method,status,created_at)
-                               values(%s,'test',%s,%s,%s,%s,%s,'CNY',%s,'pending',%s)""",
-                            (order_no, kind, days, base_amount, fee_amount, amount, method, created_at),
+                            """insert into payment_orders(order_no,provider,kind,days,base_amount,fee_amount,amount,currency,method,status,target_license_id,created_at)
+                               values(%s,'test','renewal',%s,%s,%s,%s,'CNY',%s,'pending',%s,%s)""",
+                            (order_no, days, base_amount, fee_amount, amount, method, target_license_id, created_at),
                         )
                 except psycopg.Error:
                     logging.exception("Could not create local test payment order %s", order_no)
-                    return self.send_page(page("buy", "无法创建本地模拟订单", error=True), 503)
+                    return self.send_page(page("buy", "无法创建本地模拟订单", error=True, activation_code=activation_code), 503)
                 self.send_response(303)
                 self.send_header("Location", f"/payments/test?order={order_no}")
                 self.send_header("Cache-Control", "no-store")
@@ -2387,12 +2481,12 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with db_lock, db.transaction():
                     db.execute(
-                        """insert into payment_orders(order_no,provider,kind,days,base_amount,fee_amount,amount,currency,method,status,created_at)
-                           values(%s,'epay',%s,%s,%s,%s,%s,'CNY',%s,'pending',%s)""",
-                        (order_no, kind, days, base_amount, fee_amount, amount, method, created_at),
+                        """insert into payment_orders(order_no,provider,kind,days,base_amount,fee_amount,amount,currency,method,status,target_license_id,created_at)
+                           values(%s,'epay','renewal',%s,%s,%s,%s,'CNY',%s,'pending',%s,%s)""",
+                        (order_no, days, base_amount, fee_amount, amount, method, target_license_id, created_at),
                     )
                 notify_url, return_url = absolute_callback_urls(PUBLIC_URL)
-                order = {"order_no": order_no, "kind": kind, "kind_label": "开通卡密" if kind == "activation" else "续费卡密", "days": days, "amount": amount}
+                order = {"order_no": order_no, "kind": "renewal", "kind_label": "雷达在线续期", "days": days, "amount": amount}
                 gateway_request_started = True
                 gateway_result = create_payment(
                     settings, order, method, self.client_ip(), notify_url, return_url,
@@ -2420,7 +2514,7 @@ class Handler(BaseHTTPRequestHandler):
                         )
                 safe_detail = str(error).strip()[:180]
                 message = "支付订单创建失败，请稍后重试" + (f"。原因：{safe_detail}" if safe_detail else "")
-                return self.send_page(page("buy", message, error=True), 502)
+                return self.send_page(page("buy", message, error=True, activation_code=activation_code), 502)
             payment_url = gateway_result["payment_url"]
             qr_payload = gateway_result["qr_payload"]
             qr_saved = not qr_payload
@@ -2438,7 +2532,7 @@ class Handler(BaseHTTPRequestHandler):
                     payment_url = f"/payments/return?out_trade_no={order_no}"
                 else:
                     order.update({"status": "pending"})
-                    return self.send_page(payment_order_page(order, qr_svg=qr_svg_data(qr_payload), auto_refresh=False), 202)
+                    return self.send_page(payment_order_page(order, qr_svg=qr_svg_data(qr_payload), auto_refresh=False, payment_method=method), 202)
             self.send_response(303)
             self.send_header("Location", payment_url)
             self.send_header("Referrer-Policy", "no-referrer")
