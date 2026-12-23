@@ -676,6 +676,10 @@ class CustomerPageTests(unittest.TestCase):
 
         self.assertIn('暂无已接入节点', page)
         self.assertIn(".console .overview-node-table td.empty,", page)
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr))", page)
+        self.assertIn(".console .mobile-sidebar-header", page)
+        self.assertIn('id="mobile-profile-dropdown"', page)
+        self.assertIn(".console .topbar { display: none; }", page)
 
     def test_legacy_card_records_explain_missing_original_code(self):
         page = admin_page(

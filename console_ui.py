@@ -952,6 +952,26 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
         </details>
         <p class="sidebar-kicker">ADMIN PANEL</p>
         <div class="sidebar-navigation">{nav}</div>
+        <div class="mobile-sidebar-header">
+          <a class="brand brand-link" href="{admin_home_path}"><span class="brand-mark" aria-hidden="true"></span><span>云汐雷达 Yunsea</span></a>
+          <div class="mobile-sidebar-actions">
+            <div class="profile-menu mobile-profile-menu">
+              <button class="profile-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="mobile-profile-dropdown">
+                <span class="profile-avatar" aria-hidden="true">管</span><span>管理员</span>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <div class="profile-dropdown" id="mobile-profile-dropdown">
+                <p class="profile-dropdown-label">管理员账户</p>
+                <a href="{page_routes['security']}">账户安全</a>
+                <form method="post" action="/admin/logout">{csrf}<button class="profile-logout" type="submit">退出登录</button></form>
+              </div>
+            </div>
+            <details class="mobile-navigation">
+              <summary>菜单</summary>
+              <div class="mobile-navigation-panel"><div class="sidebar-navigation">{nav}</div></div>
+            </details>
+          </div>
+        </div>
       </aside>
       <div class="workspace">
         <header class="topbar">
@@ -1021,8 +1041,7 @@ def migration_table(migrations, csrf):
 
 
 SCRIPT = """<script>
-const profileMenu = document.querySelector('.profile-menu');
-if (profileMenu) {
+for (const profileMenu of document.querySelectorAll('.profile-menu')) {
   const trigger = profileMenu.querySelector('.profile-trigger');
   const setExpanded = expanded => trigger.setAttribute('aria-expanded', String(expanded));
   trigger.addEventListener('click', () => {

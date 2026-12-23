@@ -2619,6 +2619,65 @@ th small, td small { display: block; margin-top: 4px; }
 }
 .console .page-tabs a[aria-current="page"]::after { display: none; content: none; }
 
+.console .mobile-sidebar-header { display: none; }
+
+@media (max-width: 760px) {
+  .console .sidebar > .brand,
+  .console .sidebar > .mobile-navigation { display: none; }
+  .console .mobile-sidebar-header {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .console .mobile-sidebar-header > .brand {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 8px;
+    overflow: hidden;
+    padding: 0;
+    color: var(--ink);
+    font-size: 16px;
+  }
+  .console .mobile-sidebar-header > .brand > span:last-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .console .mobile-sidebar-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+  }
+  .console .mobile-sidebar-actions .profile-menu,
+  .console .mobile-sidebar-actions .mobile-navigation { position: relative; }
+  .console .mobile-sidebar-actions .profile-trigger { min-height: 40px; gap: 6px; padding-inline: 7px; }
+  .console .topbar { display: none; }
+}
+
+@media (max-width: 640px) {
+  .console .overview-node-table tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .console .overview-node-table td[data-label="状态"],
+  .console .overview-node-table td[data-label="实例 / 容量"] { grid-column: 1 / -1; }
+  .console .overview-node-table td {
+    grid-template-columns: minmax(54px, .65fr) minmax(0, 1.35fr);
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+}
+
+@media (max-width: 380px) {
+  .console .mobile-sidebar-header > .brand { font-size: 14px; }
+  .console .mobile-sidebar-actions { gap: 4px; }
+  .console .mobile-sidebar-actions .profile-trigger { gap: 4px; padding-inline: 5px; }
+  .console .mobile-navigation > summary { padding-inline: 9px; }
+  .console .overview-node-table td { grid-template-columns: minmax(48px, .6fr) minmax(0, 1.4fr); }
+}
+
 @media (max-width: 760px) {
   .console .page-tabs { gap: 3px; margin-bottom: 20px; }
   .console .page-tabs a { min-height: 36px; padding: 7px 12px; font-size: 13.5px; }
