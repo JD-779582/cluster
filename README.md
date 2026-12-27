@@ -132,14 +132,14 @@ Compose 的可选基础设施变量如下。默认静态 IP 与网络子网需�
 | `NODE_API_PORT`、`NODE_BIND_ADDRESS` | `8081`、`0.0.0.0` | Agent API 监听端口和 IPv4 绑定地址。公网监听时必须用防火墙限制来源。 |
 | `CONTROLLER_URL` | 注册时签发的控制器 URL | 节点心跳上报目标。保持为中央面板可访问的地址。 |
 | `RADAR_IMAGE` | `nexoradar:latest` | 创建雷达容器时使用的本地镜像标签。 |
-| `RADAR_CPUS`、`RADAR_MEMORY_MB`、`RADAR_PIDS` | `1`、`512`、`128` | 每个实例的 CPU、内存 MiB 和进程数上限。最低分别为大于 0、64 MiB 和 8 个进程。 |
+| `RADAR_CPUS`、`RADAR_MEMORY_MB`、`RADAR_PIDS` | `0`、`0`、`0` | 每实例 CPU、内存 MiB、进程数上限；`0` 表示不设该项限制。设置正值时，最低分别为大于 0、64 MiB 和 8 个进程。 |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | 节点 Agent 连接 Docker Engine 的 Unix socket，通常不应更改。 |
 | `NODE_MIGRATION_STATE_DIR` | `/opt/nexoradar-cluster-node/migrations` | 迁移取消标记的持久目录。升级 Agent 时保留。 |
 | `NODE_LEGACY_MAP` | `/opt/nexoradar-cluster-node/legacy-instances.json` | 导入单机旧容器时使用的容器 ID 映射文件。迁移后仍由原雷达节点 Agent 使用，必须保留在该节点；普通新部署无需设置。 |
 
 节点首次安装时也可通过环境变量 `RADAR_BASE_IMAGE` 和 `RADAR_BINARY_URL` 替换基础镜像或雷达二进制下载源。这两个变量只影响安装阶段的镜像构建和文件下载，不会自动写入 `node.env`。默认二进制下载源需从节点服务器可访问。
 
-新建实例默认限制为 1 核 CPU、512 MiB 内存和 128 个进程。可在节点的 `/opt/nexoradar-cluster-node/node.env` 中配置 `RADAR_CPUS`、`RADAR_MEMORY_MB` 和 `RADAR_PIDS`，重启 Agent 后应用于后续创建的实例。
+新建实例默认不设置每容器 CPU、内存和进程数上限，实际可用资源由节点主机与 Docker 共同决定。可在节点的 `/opt/nexoradar-cluster-node/node.env` 中设置 `RADAR_CPUS`、`RADAR_MEMORY_MB` 和 `RADAR_PIDS` 的正值来重新启用单项限制；设为 `0` 表示不限制。重启 Agent 后只影响后续创建的实例。既有容器需通过 `docker update` 单独解除限制，无需重建或停止容器。
 
 节点状态可通过以下命令检查：
 

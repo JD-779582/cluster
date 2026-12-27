@@ -227,6 +227,7 @@ class NodeAgentApiTests(unittest.TestCase):
         class Docker:
             def __init__(self):
                 self.create_calls = 0
+                self.create_bodies = []
 
             def request(self, method, path, body=None):
                 if method == "GET":
@@ -241,6 +242,7 @@ class NodeAgentApiTests(unittest.TestCase):
                     return 404, b"not found"
                 if path.startswith("/containers/create?name=nexoradar-"):
                     self.create_calls += 1
+                    self.create_bodies.append(body)
                     if self.create_calls == 1:
                         return 500, b'{"message":"driver failed programming external connectivity: failed to bind host port"}'
                     self.selected_port = body["HostConfig"]["PortBindings"]["9000/tcp"][0]["HostPort"]
@@ -251,11 +253,16 @@ class NodeAgentApiTests(unittest.TestCase):
 
         docker = Docker()
         handler = self.make_request("/v1/instances", "Bearer test-node-token", {"instance_id": "instance-test"})
-        with patch.object(agent, "Docker", lambda: docker), patch.object(agent, "free_port", side_effect=[9001, 9002]):
+        with patch.object(agent, "Docker", lambda: docker), patch.object(agent, "free_port", side_effect=[9001, 9002]), \
+                patch.object(agent, "RADAR_CPUS", 0), patch.object(agent, "RADAR_MEMORY_MB", 0), patch.object(agent, "RADAR_PIDS", 0):
             agent.Handler.do_POST(handler)
         self.assertEqual(handler.response[0], 201)
         self.assertEqual(handler.response[1]["port"], 9002)
         self.assertEqual(docker.create_calls, 2)
+        for body in docker.create_bodies:
+            self.assertNotIn("NanoCpus", body["HostConfig"])
+            self.assertNotIn("Memory", body["HostConfig"])
+            self.assertNotIn("PidsLimit", body["HostConfig"])
 
     def test_container_that_exits_during_start_is_removed(self):
         class Docker:

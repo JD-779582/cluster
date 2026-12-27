@@ -28,10 +28,14 @@ if PORT_MIN > PORT_MAX:
 HTTP_PORT = int(os.environ.get("NODE_API_PORT", "8081"))
 BIND_ADDRESS = os.environ.get("NODE_BIND_ADDRESS", "0.0.0.0")
 IMAGE = os.environ.get("RADAR_IMAGE", "nexoradar:latest")
-RADAR_CPUS = float(os.environ.get("RADAR_CPUS", "1"))
-RADAR_MEMORY_MB = int(os.environ.get("RADAR_MEMORY_MB", "512"))
-RADAR_PIDS = int(os.environ.get("RADAR_PIDS", "128"))
-if not 0 < RADAR_CPUS <= (os.cpu_count() or 1) or RADAR_MEMORY_MB < 64 or RADAR_PIDS < 8:
+RADAR_CPUS = float(os.environ.get("RADAR_CPUS", "0"))
+RADAR_MEMORY_MB = int(os.environ.get("RADAR_MEMORY_MB", "0"))
+RADAR_PIDS = int(os.environ.get("RADAR_PIDS", "0"))
+if (
+    RADAR_CPUS < 0 or RADAR_CPUS > (os.cpu_count() or 1)
+    or RADAR_MEMORY_MB < 0 or (0 < RADAR_MEMORY_MB < 64)
+    or RADAR_PIDS < 0 or (0 < RADAR_PIDS < 8)
+):
     raise ValueError("Invalid radar container resource limits")
 CONTROLLER_URL = os.environ.get("CONTROLLER_URL", "").rstrip("/")
 API_VERSION = "/v1.44"
@@ -374,6 +378,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise RuntimeError("Cannot inspect the radar container")
             for attempt in range(10):
                 port = free_port(preferred_port if attempt == 0 and migration_id else None)
+                resource_limits = {}
+                if RADAR_CPUS > 0:
+                    resource_limits["NanoCpus"] = int(RADAR_CPUS * 10**9)
+                if RADAR_MEMORY_MB > 0:
+                    resource_limits["Memory"] = RADAR_MEMORY_MB * 1024**2
+                if RADAR_PIDS > 0:
+                    resource_limits["PidsLimit"] = RADAR_PIDS
                 config = {
                     "Image": IMAGE,
                     "ExposedPorts": {"9000/tcp": {}},
@@ -381,10 +392,8 @@ class Handler(BaseHTTPRequestHandler):
                     "HostConfig": {
                         "PortBindings": {"9000/tcp": [{"HostPort": str(port)}]},
                         "RestartPolicy": {"Name": "unless-stopped"},
-                        "NanoCpus": int(RADAR_CPUS * 10**9),
-                        "Memory": RADAR_MEMORY_MB * 1024**2,
-                        "PidsLimit": RADAR_PIDS,
                         "SecurityOpt": ["no-new-privileges"],
+                        **resource_limits,
                     },
                 }
                 if migration_id:
