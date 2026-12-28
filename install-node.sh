@@ -54,9 +54,10 @@ if ! docker_api_compatible; then
 fi
 
 install_dir=/opt/nexoradar-cluster-node
-node_api_host="$(python3 - "$NODE_API_URL" <<'PY'
+node_api_info="$(python3 - "$NODE_API_URL" <<'PY'
 from ipaddress import ip_address
 from urllib.parse import urlsplit
+from ipaddress import ip_network
 import re
 import sys
 
@@ -65,11 +66,14 @@ try:
     port = api.port
 except ValueError:
     raise SystemExit("Invalid node API URL")
+if port == 0:
+    raise SystemExit("Node API port must be between 1 and 65535")
 if api.username or api.password or api.path not in ("", "/") or api.query or api.fragment:
     raise SystemExit("Node API URL cannot include credentials, paths, queries, or fragments")
 if api.scheme == "https":
-    if port not in (None, 443):
-        raise SystemExit("Automatic Caddy setup requires the standard HTTPS port 443")
+    if port == 80:
+        raise SystemExit("HTTPS node API cannot use the plain HTTP port 80")
+    port = port or 443
     host = (api.hostname or "").lower().rstrip(".")
     try:
         ip_address(host)
@@ -77,15 +81,29 @@ if api.scheme == "https":
         labels = host.split(".")
         if len(labels) < 2 or not all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in labels):
             raise SystemExit("Public HTTPS node API must use a DNS hostname")
-        print(host)
+        print(f"{host}|{port}")
     else:
         raise SystemExit("Public HTTPS node API must use a DNS hostname, not an IP address")
 elif api.scheme == "http":
-    print("")
+    host = (api.hostname or "").lower().rstrip(".")
+    if host not in ("localhost",) and not host.endswith((".localhost", ".local", ".internal")):
+        try:
+            address = ip_address(host)
+        except ValueError:
+            raise SystemExit("Plain HTTP node API is allowed only on a private network")
+        private_networks = tuple(ip_network(value) for value in (
+            "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+            "169.254.0.0/16", "fc00::/7", "fe80::/10", "::1/128",
+        ))
+        if not any(address.version == network.version and address in network for network in private_networks):
+            raise SystemExit("Plain HTTP node API is allowed only on a private network")
+    print("|")
 else:
     raise SystemExit("Node API URL must use HTTPS, or HTTP on a private network")
 PY
-)"
+ )"
+node_api_host="${node_api_info%%|*}"
+node_api_port="${node_api_info##*|}"
 radar_base_image="${RADAR_BASE_IMAGE:-debian:bookworm-slim}"
 radar_binary_url="${RADAR_BINARY_URL:-https://media.meilinvps.com/f.php?id=nkNmLE7eAcpc.nexoradar}"
 node_bind_address="${NODE_BIND_ADDRESS:-0.0.0.0}"
@@ -155,32 +173,126 @@ download_file() {
 install_node_api_proxy() {
   [[ -n "$node_api_host" ]] || return 0
 
-  python3 - "$node_api_host" <<'PY'
+  python3 - "$node_api_host" "$node_api_port" <<'PY'
 import socket
 import sys
 
 try:
-    socket.getaddrinfo(sys.argv[1], 443, type=socket.SOCK_STREAM)
+    socket.getaddrinfo(sys.argv[1], int(sys.argv[2]), type=socket.SOCK_STREAM)
 except OSError as error:
     raise SystemExit(f"Node API domain does not resolve: {error}")
 PY
 
-  local caddy_image="${CADDY_IMAGE:-caddy:2-alpine}"
+  local caddy_image="${CADDY_IMAGE:-nexoradar-caddy-alidns:local}"
   local proxy_name="nexoradar-node-api-proxy"
   local proxy_dir="$install_dir/api-proxy"
+  local credentials_file="$install_dir/aliyun-dns.env"
   local caddyfile="$proxy_dir/Caddyfile"
   local expected_file
   local existing_proxy
+  local existing_proxy_id
+  local existing_proxy_network
+  local existing_proxy_config_mount
+  local access_key_id="${ALIYUN_ACCESS_KEY_ID:-}"
+  local access_key_secret="${ALIYUN_ACCESS_KEY_SECRET:-}"
+  local temporary_credentials
 
-  existing_proxy="$(docker inspect --format '{{ index .Config.Labels "nexoradar.node-api-proxy" }}' "$proxy_name" 2>/dev/null || true)"
-  if [[ -n "$existing_proxy" && "$existing_proxy" != "true" ]]; then
-    echo "A Docker container named $proxy_name already exists and is not managed by this installer" >&2
-    exit 1
+  existing_proxy_id="$(docker inspect --format '{{.Id}}' "$proxy_name" 2>/dev/null || true)"
+  existing_proxy=""
+  if [[ -n "$existing_proxy_id" ]]; then
+    existing_proxy="$(docker inspect --format '{{ index .Config.Labels "nexoradar.node-api-proxy" }}' "$proxy_name" 2>/dev/null || true)"
+    if [[ "$existing_proxy" != "true" ]]; then
+      existing_proxy_network="$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$proxy_name" 2>/dev/null || true)"
+      existing_proxy_config_mount="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/etc/caddy"}}{{.Source}}{{end}}{{end}}' "$proxy_name" 2>/dev/null || true)"
+      if [[ "$existing_proxy_network" == "host" && "$existing_proxy_config_mount" == "$proxy_dir" ]]; then
+        echo "Adopting the legacy node API proxy mounted from $proxy_dir"
+        existing_proxy=true
+      else
+        echo "A Docker container named $proxy_name exists but is not a recognized node API proxy" >&2
+        exit 1
+      fi
+    fi
   fi
 
   install -d -m 0750 "$proxy_dir"
+  if [[ -z "$access_key_id" || -z "$access_key_secret" ]]; then
+    if [[ ! -r /dev/tty ]]; then
+      echo 'Aliyun DNS-01 needs ALIYUN_ACCESS_KEY_ID and ALIYUN_ACCESS_KEY_SECRET, or an interactive terminal to enter them.' >&2
+      exit 1
+    fi
+    if [[ -z "$access_key_id" ]]; then
+      printf 'Aliyun RAM AccessKey ID: ' > /dev/tty
+      IFS= read -r access_key_id < /dev/tty
+    fi
+    if [[ -z "$access_key_secret" ]]; then
+      printf 'Aliyun RAM AccessKey Secret (input hidden): ' > /dev/tty
+      IFS= read -r -s access_key_secret < /dev/tty
+      printf '\n' > /dev/tty
+    fi
+  fi
+  if [[ -z "$access_key_id" || -z "$access_key_secret" || "$access_key_id" == *$'\n'* || "$access_key_secret" == *$'\n'* ]]; then
+    echo 'A non-empty, single-line Aliyun RAM AccessKey ID and Secret are required.' >&2
+    exit 1
+  fi
+  temporary_credentials="$credentials_file.tmp.$$"
+  (umask 077; printf 'ALIYUN_ACCESS_KEY_ID=%s\nALIYUN_ACCESS_KEY_SECRET=%s\n' "$access_key_id" "$access_key_secret" > "$temporary_credentials")
+  chmod 0600 "$temporary_credentials"
+  mv -f "$temporary_credentials" "$credentials_file"
+
+  cat > "$proxy_dir/Dockerfile" <<'DOCKERFILE'
+ARG CADDY_BUILDER_IMAGE=caddy:2-builder
+ARG CADDY_RUNTIME_IMAGE=caddy:2-alpine
+ARG GOPROXY=https://goproxy.cn,direct
+FROM ${CADDY_BUILDER_IMAGE} AS builder
+ARG GOPROXY
+ENV GOPROXY=${GOPROXY}
+RUN xcaddy build --with github.com/caddy-dns/alidns@v1.0.29
+FROM ${CADDY_RUNTIME_IMAGE}
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy
+DOCKERFILE
+
+  if [[ -z "$existing_proxy" ]]; then
+    if command -v ss >/dev/null 2>&1; then
+      if ss -H -ltn | awk '{print $4}' | grep -Eq ":${node_api_port}$"; then
+        echo "TCP port $node_api_port is already in use on this node. Free it before enabling the node API proxy." >&2
+        exit 1
+      fi
+    else
+      python3 - "$node_api_port" <<'PY'
+import socket
+import sys
+
+port = int(sys.argv[1])
+sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+try:
+    sock.bind(("0.0.0.0", port))
+except OSError as error:
+    raise SystemExit(f"TCP port {port} is unavailable: {error}")
+finally:
+    sock.close()
+PY
+    fi
+  fi
+
+  if [[ -n "${CADDY_IMAGE:-}" ]]; then
+    echo "Pulling custom Caddy image with the AliDNS module: $caddy_image"
+    docker pull "$caddy_image"
+  else
+    echo 'Building Caddy with the AliDNS DNS-01 module'
+    docker build \
+      --build-arg "CADDY_BUILDER_IMAGE=${CADDY_BUILDER_IMAGE:-caddy:2-builder}" \
+      --build-arg "CADDY_RUNTIME_IMAGE=${CADDY_RUNTIME_IMAGE:-caddy:2-alpine}" \
+      --build-arg "GOPROXY=${CADDY_GOPROXY:-https://goproxy.cn,direct}" \
+      -t "$caddy_image" "$proxy_dir"
+  fi
+  if ! docker run --rm "$caddy_image" list-modules | grep -Fx 'dns.providers.alidns' >/dev/null; then
+    echo "Caddy image $caddy_image does not include dns.providers.alidns." >&2
+    echo 'Set CADDY_IMAGE only to a custom Caddy image built with github.com/caddy-dns/alidns.' >&2
+    exit 1
+  fi
+
   expected_file="$(mktemp "$proxy_dir/Caddyfile.XXXXXX")"
-  printf '%s\n' "$node_api_host {" '    tls {' '        issuer acme {' '            disable_tlsalpn_challenge' '        }' '    }' '    reverse_proxy 127.0.0.1:8081' '}' > "$expected_file"
+  printf '%s\n' '{' '    auto_https disable_redirects' '}' "$node_api_host:$node_api_port {" '    tls {' '        dns alidns {' '            access_key_id {env.ALIYUN_ACCESS_KEY_ID}' '            access_key_secret {env.ALIYUN_ACCESS_KEY_SECRET}' '        }' '    }' '    reverse_proxy 127.0.0.1:8081' '}' > "$expected_file"
   chmod 0640 "$expected_file"
   if [[ -e "$caddyfile" ]] && ! cmp -s "$expected_file" "$caddyfile"; then
     if [[ "$existing_proxy" == "true" ]]; then
@@ -197,57 +309,32 @@ PY
     rm -f "$expected_file"
   fi
 
-  if [[ -z "$existing_proxy" ]]; then
-    if command -v ss >/dev/null 2>&1; then
-      if ss -H -ltn | awk '{print $4}' | grep -Eq ':(80|443)$'; then
-        echo 'Ports 80 or 443 are already in use on this node. Stop or reconfigure that web server before enabling automatic Caddy.' >&2
-        exit 1
-      fi
-    else
-      python3 - <<'PY'
-import socket
-
-for port in (80, 443):
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        sock.bind(("0.0.0.0", port))
-    except OSError as error:
-        raise SystemExit(f"TCP port {port} is unavailable: {error}")
-    finally:
-        sock.close()
-PY
-    fi
-  fi
-
-  echo "Installing Caddy HTTPS proxy for $node_api_host"
-  docker pull "$caddy_image"
   docker volume create nexoradar-node-caddy-data >/dev/null
   docker volume create nexoradar-node-caddy-config >/dev/null
+  docker run --rm --network host --env-file "$credentials_file" \
+    --mount "type=bind,source=$proxy_dir,target=/etc/caddy,readonly" \
+    "$caddy_image" validate --config /etc/caddy/Caddyfile --adapter caddyfile
   if [[ -n "$existing_proxy" ]]; then
-    if ! docker inspect --format '{{.State.Running}}' "$proxy_name" | grep -q true; then
-      docker start "$proxy_name" >/dev/null
-    fi
-    docker exec "$proxy_name" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-    docker exec "$proxy_name" caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
-  else
-    docker run -d \
-      --name "$proxy_name" \
-      --network host \
-      --restart unless-stopped \
-      --label nexoradar.node-api-proxy=true \
-      --cap-add NET_BIND_SERVICE \
-      --security-opt no-new-privileges \
-      --mount "type=bind,source=$proxy_dir,target=/etc/caddy,readonly" \
-      --mount type=volume,source=nexoradar-node-caddy-data,target=/data \
-      --mount type=volume,source=nexoradar-node-caddy-config,target=/config \
-      "$caddy_image"
-    if [[ "$(docker inspect --format '{{.State.Running}}' "$proxy_name")" != "true" ]]; then
-      docker logs --tail=40 "$proxy_name" >&2 || true
-      echo 'Caddy did not start. Check the domain DNS and TCP ports 80 and 443.' >&2
-      exit 1
-    fi
+    docker rm -f "$proxy_name" >/dev/null
   fi
-  echo 'Caddy is configured to proxy HTTPS to the node Agent on 127.0.0.1:8081.'
+  docker run -d \
+    --name "$proxy_name" \
+    --network host \
+    --restart unless-stopped \
+    --label nexoradar.node-api-proxy=true \
+    --cap-add NET_BIND_SERVICE \
+    --security-opt no-new-privileges \
+    --env-file "$credentials_file" \
+    --mount "type=bind,source=$proxy_dir,target=/etc/caddy,readonly" \
+    --mount type=volume,source=nexoradar-node-caddy-data,target=/data \
+    --mount type=volume,source=nexoradar-node-caddy-config,target=/config \
+    "$caddy_image"
+  if [[ "$(docker inspect --format '{{.State.Running}}' "$proxy_name")" != "true" ]]; then
+    docker logs --tail=40 "$proxy_name" >&2 || true
+    echo "Caddy did not start. Check the Aliyun DNS credentials and TCP port $node_api_port." >&2
+    exit 1
+  fi
+  echo "Caddy is configured for Aliyun DNS-01 and HTTPS on TCP $node_api_port, proxying to the Agent on 127.0.0.1:8081."
 }
 
 download_file "$CONTROLLER_URL/node-agent.py" "$install_dir/node_agent.py"
@@ -290,9 +377,9 @@ fi
 if [[ -n "$node_api_host" ]]; then
   echo "Waiting for the HTTPS API at $NODE_API_URL"
   api_status=""
-  for attempt in {1..30}; do
+  for attempt in {1..100}; do
     api_status="$(curl --silent --show-error --connect-timeout 3 --max-time 5 \
-      --resolve "$node_api_host:443:127.0.0.1" --output /dev/null --write-out '%{http_code}' \
+      --resolve "$node_api_host:$node_api_port:127.0.0.1" --output /dev/null --write-out '%{http_code}' \
       "$NODE_API_URL/v1/health" 2>/dev/null || true)"
     if [[ "$api_status" == 401 ]]; then
       break
@@ -301,7 +388,7 @@ if [[ -n "$node_api_host" ]]; then
   done
   if [[ "$api_status" != 401 ]]; then
     docker logs --tail=40 nexoradar-node-api-proxy >&2 || true
-    echo 'The HTTPS node API did not become ready. Check DNS, external TCP ports 80/443, and the Caddy logs.' >&2
+    echo "The HTTPS node API did not become ready. Check Aliyun DNS credentials, domain resolution, TCP port $node_api_port, and the Caddy logs." >&2
     exit 1
   fi
 fi

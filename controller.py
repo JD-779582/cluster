@@ -580,7 +580,7 @@ def valid_node_api_url(value):
             or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
         return False
     if parsed.scheme == "https":
-        if port not in (None, 443):
+        if port == 80:
             return False
         host = parsed.hostname.lower().rstrip(".")
         try:
@@ -2374,7 +2374,7 @@ class Handler(BaseHTTPRequestHandler):
                     public_ip = normalize_public_host(public_ip)
                     field = "api_url"
                     if not valid_node_api_url(api_url):
-                        raise ValueError("控制 API 填私网 HTTP 地址，或使用标准 443 端口的 HTTPS 节点域名；公网 HTTPS 域名会由安装程序配置 Caddy")
+                        raise ValueError("控制 API 填私网 HTTP 地址，或使用 HTTPS 节点域名（支持自定义端口）；公网 HTTPS 域名会由安装程序配置 Caddy")
                     field = "capacity"
                     capacity = max(1, min(10000, int(values[field])))
                     field = "bandwidth_mbps"

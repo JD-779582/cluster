@@ -326,9 +326,10 @@ class ControllerApiTests(unittest.TestCase):
         app.db = FakeDatabase()
         app.NODE_SECRETS.clear()
         code = "short-lived-code"
+        app.db.enrollment_api_url = "https://node.example.test:8443"
         app.db.enrollment_hash = hashlib.sha256(code.encode()).hexdigest()
         app.db.enrollment_node = "radar-a"
-        request_data = {"code": code, "node_id": "radar-a", "api_url": "https://node.example.test"}
+        request_data = {"code": code, "node_id": "radar-a", "api_url": "https://node.example.test:8443"}
 
         first = self.make_request("/api/node-enroll", request_data)
         app.Handler.do_POST(first)
@@ -427,12 +428,16 @@ class ControllerApiTests(unittest.TestCase):
     def test_node_api_url_requires_tls_or_private_http_target(self):
         app = self.controller
         self.assertTrue(app.valid_node_api_url("https://node.example.test"))
+        self.assertTrue(app.valid_node_api_url("https://node.example.test:8443"))
+        self.assertTrue(app.valid_node_api_url("https://node.example.test:10443"))
         self.assertTrue(app.valid_node_api_url("http://10.8.0.2:8081"))
         self.assertTrue(app.valid_node_api_url("http://[fd00::2]:8081"))
         self.assertFalse(app.valid_node_api_url("http://203.0.113.8:8081"))
         self.assertFalse(app.valid_node_api_url("http://public.example.test:8081"))
         self.assertFalse(app.valid_node_api_url("https://203.0.113.8:8081"))
-        self.assertFalse(app.valid_node_api_url("https://node.example.test:8443"))
+        self.assertFalse(app.valid_node_api_url("https://node.example.test:80"))
+        self.assertFalse(app.valid_node_api_url("https://node.example.test:0"))
+        self.assertFalse(app.valid_node_api_url("https://node.example.test:65536"))
         self.assertFalse(app.valid_node_api_url("https://node.example.test/api"))
 
     def test_node_request_rejects_legacy_public_http_url_before_sending_token(self):

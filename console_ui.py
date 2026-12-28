@@ -677,14 +677,14 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
           <label>节点 ID{enrollment_input('node_id', 'required pattern="[A-Za-z0-9_&#92;-]+"')}</label>
           <label>节点名称{enrollment_input('name', 'required')}</label>
           <label>节点域名或公网地址{enrollment_input('public_ip', 'placeholder="例如 hk1.ld.852079.xyz" required')}</label>
-          <label>控制 API 地址{enrollment_input('api_url', 'type="url" placeholder="http://10.8.0.2:8081 或 https://hk1-api.example.com" required')}</label>
+          <label>控制 API 地址{enrollment_input('api_url', 'type="url" placeholder="http://10.8.0.2:8081 或 https://zj2-api.example.com:8443" required')}</label>
           <label>实例容量{enrollment_input('capacity', 'type="number" min="1" max="10000"', '100')}</label>
           <label>带宽上限（Mbps）{enrollment_input('bandwidth_mbps', 'type="number" min="1" max="100000" required', '100')}</label>
           <label>端口起点{enrollment_input('port_min', 'type="number" min="9000" max="25000"', '9000')}</label>
           <label>端口终点{enrollment_input('port_max', 'type="number" min="9000" max="25000"', '25000')}</label>
           <label>客户端 IP/CIDR{enrollment_input('client_cidrs', 'placeholder="可选，多个网段用逗号分隔"')}</label>
         </div>
-        <div class="form-actions"><button>生成接入命令</button><p class="helper">私网填写 HTTP 地址。公网 HTTPS 域名会在节点上自动安装 Caddy，需先解析到节点并开放 TCP 80、443。面板服务器兼作节点时可用 Docker 网关地址。</p></div>
+        <div class="form-actions"><button>生成接入命令</button><p class="helper">私网填写 HTTP 地址。公网 HTTPS 域名支持自定义端口；安装时会配置阿里云 DNS-01 并提示输入 RAM AccessKey。请将域名解析到节点，并开放填写的 API 端口。面板服务器兼作节点时可用 Docker 网关地址。</p></div>
       </form>"""
 
     cards_content = f"""
