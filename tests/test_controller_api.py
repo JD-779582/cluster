@@ -642,6 +642,62 @@ class ControllerApiTests(unittest.TestCase):
         enqueue.assert_called_once_with(["license-a", "license-b"], "target")
         self.assertIn("已提交 2 个迁移任务", request.redirected)
 
+    def test_bulk_extend_instances_deduplicates_and_reports_per_item_failures(self):
+        app = self.controller
+        calls = []
+
+        def extend(license_id, days):
+            calls.append((license_id, days))
+            if license_id == "license-b":
+                raise ValueError("实例正在更换节点")
+            return ("radar.example.test:24000", "2027-02-01T00:00:00+00:00", days)
+
+        with unittest.mock.patch.object(app, "extend_instance_by_id", side_effect=extend):
+            successes, failures = app.bulk_extend_instances(
+                ["license-a", "license-b", "license-a"], "45",
+            )
+
+        self.assertEqual(calls, [("license-a", 45), ("license-b", 45)])
+        self.assertEqual([item[0] for item in successes], ["license-a"])
+        self.assertEqual(failures, [("license-b", "实例正在更换节点")])
+
+    def test_bulk_extend_instances_rejects_invalid_days_and_batch_size(self):
+        app = self.controller
+        for days in ("0", "3651", "abc", ""):
+            with self.subTest(days=days):
+                with self.assertRaisesRegex(ValueError, "1 到 3650"):
+                    app.bulk_extend_instances(["license-a"], days)
+        with self.assertRaisesRegex(ValueError, "1 到 100"):
+            app.bulk_extend_instances([], 30)
+        with self.assertRaisesRegex(ValueError, "1 到 100"):
+            app.bulk_extend_instances([f"license-{index}" for index in range(101)], 30)
+
+    def test_bulk_extend_form_submits_selected_licenses_and_days(self):
+        app = self.controller
+        request = app.Handler.__new__(app.Handler)
+        request.path = "/admin"
+        raw = ("action=bulk_extend_instances&csrf_token=test-csrf&return_to=%2Fadmin%2Flicenses"
+               "&days=45&license_ids=license-a&license_ids=license-b").encode()
+        request.rfile = io.BytesIO(raw)
+        request.headers = {"Content-Length": str(len(raw))}
+        request.is_admin = lambda: True
+        request.csrf_valid = lambda form: form.get("csrf_token") == ["test-csrf"]
+        request.redirect_admin = lambda message: setattr(request, "redirected", message)
+        request.send_admin_page = lambda message, status=200: setattr(request, "response", (status, message))
+
+        with unittest.mock.patch.object(
+            app, "bulk_extend_instances",
+            return_value=(
+                [("12345678-license-a", "radar-a:9001", "2027-01-01T00:00:00+00:00", 45)],
+                [("12345678-license-b", "实例正在迁移")],
+            ),
+        ) as extend:
+            app.Handler.do_POST(request)
+
+        extend.assert_called_once_with(["license-a", "license-b"], "45")
+        self.assertIn("已为 1 个实例各增加 45 天", request.redirected)
+        self.assertIn("12345678：实例正在迁移", request.redirected)
+
     def test_bulk_migration_checks_total_target_capacity_before_loading_instances(self):
         app = self.controller
         self.addCleanup(setattr, app, "db", app.db)

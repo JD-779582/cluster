@@ -1112,6 +1112,29 @@ def extend_instance_by_id(activation_id, days, renewal_id=None):
     return address, expiry, days
 
 
+def bulk_extend_instances(license_ids, days):
+    try:
+        days = int(days)
+    except (TypeError, ValueError):
+        raise ValueError("续期天数必须是 1 到 3650 的整数")
+    if not 1 <= days <= 3650:
+        raise ValueError("续期天数必须是 1 到 3650 的整数")
+
+    selected_ids = list(dict.fromkeys(str(value).strip() for value in (license_ids or []) if str(value).strip()))
+    if not 1 <= len(selected_ids) <= 100:
+        raise ValueError("请选择 1 到 100 个开通卡密进行批量加时")
+
+    successes = []
+    failures = []
+    for license_id in selected_ids:
+        try:
+            address, expires_at, applied_days = extend_instance_by_id(license_id, days)
+            successes.append((license_id, address, expires_at, applied_days))
+        except ValueError as error:
+            failures.append((license_id, str(error)))
+    return successes, failures
+
+
 def set_instance_paused(license_id, paused):
     nodes = {node["id"]: node for node in node_rows()}
     with db_lock, db.transaction():
@@ -2294,6 +2317,24 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as error:
                     return self.send_admin_page(str(error), 409)
                 return self.redirect_admin(f"已为 {address} 续期 {days} 天")
+            if action == "bulk_extend_instances":
+                try:
+                    successes, failures = bulk_extend_instances(
+                        form.get("license_ids", []), form.get("days", [""])[0].strip(),
+                    )
+                except ValueError as error:
+                    return self.send_admin_page(str(error), 400)
+                days = int(form.get("days", ["0"])[0])
+                message = (f"已为 {len(successes)} 个实例各增加 {days} 天" if successes
+                           else f"没有实例成功增加 {days} 天")
+                if failures:
+                    details = "；".join(f"{license_id[:8]}：{reason}" for license_id, reason in failures[:8])
+                    message += f"；{len(failures)} 个未完成"
+                    if details:
+                        message += f"（{details}）"
+                    if len(failures) > 8:
+                        message += f"等 {len(failures)} 项，请检查后重试"
+                return self.redirect_admin(message)
             if action == "migrate_instance":
                 try:
                     job_id = enqueue_migration(*(form.get(field, [""])[0].strip()

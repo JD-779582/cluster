@@ -597,7 +597,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
             if container_cleaned_at is not None:
                 instance_label += '<small>容器已清理</small>'
             instance_title = " ".join(value for value in (node_id, container_name, address) if value)
-            activation_rows.append(f"""<tr data-kind="activation" data-status="{escape(state)}" data-node-id="{escape(node_id or '', quote=True)}" data-instance-state="{escape(instance_state or '', quote=True)}">
+            activation_rows.append(f"""<tr data-kind="activation" data-status="{escape(state)}" data-node-id="{escape(node_id or '', quote=True)}" data-instance-state="{escape(instance_state or '', quote=True)}" data-container-cleaned="{'1' if container_cleaned_at is not None else '0'}">
               <td data-label="选择">{checkbox}</td>
               <th scope="row" data-label="卡密">{code_cell}</th>
               <td data-label="期限">{days} 天</td>
@@ -728,6 +728,11 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
               </select></label>
               <button type="submit" name="action" value="bulk_migrate_instances" class="secondary" data-bulk-action="bulk_migrate_instances">批量迁移</button>
             </div>""" if allow_bulk_migration and migration_options else ""
+        bulk_extension_controls = f"""<div class="bulk-migration-controls bulk-extension-controls">
+              <span class="helper">已开通实例可统一增加天数，最多 100 个</span>
+              <label>增加天数<input id="bulk-extension-days" name="days" type="number" min="1" max="3650" value="30" aria-label="批量增加天数"></label>
+              <button type="submit" name="action" value="bulk_extend_instances" class="secondary" data-bulk-action="bulk_extend_instances">批量加时长</button>
+            </div>""" if allow_bulk_migration else ""
         return f"""
           <div class="page-heading"><div><p class="eyebrow">卡密管理</p><h1>{title}</h1><p class="page-description">本页 {count} 张{ '，已开通卡密关联雷达实例与到期时间' if title == '开通卡密与实例' else ''}</p></div><a class="secondary button" href="{return_path}">刷新列表</a></div>
           {notice(message, error)}
@@ -739,6 +744,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
             <label><input id="select-page" type="checkbox"> 全选当前结果</label>
             <button type="submit" name="action" value="delete_selected" class="danger" data-bulk-action="delete_selected" disabled>删除所选</button>
             {bulk_migration_controls}
+            {bulk_extension_controls}
             <span class="helper" id="license-count" aria-live="polite">显示 {count} 张</span>
           </form>
           {mobile_sort}
@@ -1128,6 +1134,7 @@ if (search) {
   const bulk = document.querySelector('#delete-selected');
   const selectPage = document.querySelector('#select-page');
   const migrationTarget = document.querySelector('#bulk-migration-target');
+  const extensionDays = document.querySelector('#bulk-extension-days');
   const boxes = rows.flatMap(row => [...row.querySelectorAll('input[name=license_ids]')]);
   const visibleBoxes = () => boxes.filter(box => !box.closest('tr').hidden);
   function syncSelection() {
@@ -1173,6 +1180,35 @@ if (search) {
       }
       const targetName = migrationTarget.selectedOptions[0].textContent;
       if (!confirm(`将 ${selected.length} 个实例迁移到「${targetName}」。每个实例会生成独立任务，新容器启动后再清理旧容器。继续？`)) event.preventDefault();
+      return;
+    }
+    if (action === 'bulk_extend_instances') {
+      const selected = boxes.filter(box => box.checked);
+      const invalidSelection = selected.some(box => {
+        const row = box.closest('tr');
+        return !['used', 'expired'].includes(row.dataset.status)
+          || !['active', 'paused', 'expired'].includes(row.dataset.instanceState)
+          || !row.dataset.nodeId
+          || row.dataset.containerCleaned === '1';
+      });
+      if (invalidSelection) {
+        event.preventDefault();
+        window.alert('批量加时长仅支持有关联且未清理容器的实例，请取消未使用或已清理的卡密。');
+        return;
+      }
+      const days = Number(extensionDays?.value);
+      if (!Number.isInteger(days) || days < 1 || days > 3650) {
+        event.preventDefault();
+        window.alert('请输入 1 到 3650 天。');
+        extensionDays?.focus();
+        return;
+      }
+      if (selected.length > 100) {
+        event.preventDefault();
+        window.alert('一次最多为 100 个实例加时长，请减少所选数量。');
+        return;
+      }
+      if (!confirm(`为 ${selected.length} 个实例各增加 ${days} 天？已过期但容器仍保留的实例会尝试恢复。每个实例分别处理，失败项会列出原因。`)) event.preventDefault();
       return;
     }
     if (!confirm('删除所选卡密及其关联的雷达实例？此操作无法撤销。')) event.preventDefault();

@@ -582,6 +582,28 @@ class CustomerPageTests(unittest.TestCase):
         self.assertIn("每个实例会生成独立任务", page)
         self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", page)
 
+    def test_activation_cards_page_offers_bulk_extension_for_selected_instances(self):
+        page = admin_page(
+            nodes=[],
+            node_counts={},
+            licenses=[
+                ("active-license", "CRE30AA", 30, "activation", "used", "node-a", "radar.example.test:24000", "2027-01-01T00:00:00+00:00", 0, 0, "instance-active", "nexoradar-24000", "active", None, "CRE30AA-1111-2222-3333"),
+                ("cleaned-license", "CRE30BB", 30, "activation", "expired", "node-a", "radar.example.test:24001", "2026-12-01T00:00:00+00:00", 0, 0, "instance-cleaned", "nexoradar-24001", "expired", "2026-12-06T00:00:00+00:00", "CRE30BB-1111-2222-3333"),
+            ],
+            license_counts={"used": 1, "expired": 1},
+            is_healthy=lambda node: True,
+            csrf_token="csrf-value",
+            message="",
+            error=False,
+            view="licenses",
+        )
+
+        self.assertIn('id="bulk-extension-days" name="days"', page)
+        self.assertIn('data-bulk-action="bulk_extend_instances"', page)
+        self.assertIn('name="action" value="bulk_extend_instances"', page)
+        self.assertIn('data-container-cleaned="1"', page)
+        self.assertIn("批量加时长仅支持有关联且未清理容器的实例", page)
+
     def test_migration_history_includes_mobile_field_labels(self):
         page = admin_page(
             nodes=[],

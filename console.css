@@ -685,6 +685,7 @@ th small, td small { display: block; margin-top: 4px; }
 .console .bulk-migration-controls { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
 .console .bulk-migration-controls label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .console .bulk-migration-controls select { width: min(220px, 25vw); min-height: 30px; padding-block: 4px; }
+.console .bulk-extension-controls input[type="number"] { width: 76px; min-height: 30px; padding: 4px 7px; }
 .console #license-count { margin-inline-start: 4px; white-space: nowrap; }
 
 .console .node-record-list { gap: 8px; }
