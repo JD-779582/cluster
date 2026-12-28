@@ -285,7 +285,7 @@ PY
       --build-arg "GOPROXY=${CADDY_GOPROXY:-https://goproxy.cn,direct}" \
       -t "$caddy_image" "$proxy_dir"
   fi
-  if ! docker run --rm "$caddy_image" list-modules | grep -Fx 'dns.providers.alidns' >/dev/null; then
+  if ! docker run --rm --entrypoint /usr/bin/caddy "$caddy_image" list-modules | grep -Fx 'dns.providers.alidns' >/dev/null; then
     echo "Caddy image $caddy_image does not include dns.providers.alidns." >&2
     echo 'Set CADDY_IMAGE only to a custom Caddy image built with github.com/caddy-dns/alidns.' >&2
     exit 1
@@ -313,7 +313,7 @@ PY
   docker volume create nexoradar-node-caddy-config >/dev/null
   docker run --rm --network host --env-file "$credentials_file" \
     --mount "type=bind,source=$proxy_dir,target=/etc/caddy,readonly" \
-    "$caddy_image" validate --config /etc/caddy/Caddyfile --adapter caddyfile
+    --entrypoint /usr/bin/caddy "$caddy_image" validate --config /etc/caddy/Caddyfile --adapter caddyfile
   if [[ -n "$existing_proxy" ]]; then
     docker rm -f "$proxy_name" >/dev/null
   fi
