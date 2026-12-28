@@ -81,7 +81,8 @@ if api.scheme == "https":
         labels = host.split(".")
         if len(labels) < 2 or not all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in labels):
             raise SystemExit("Public HTTPS node API must use a DNS hostname")
-        print(f"{host}|{port}")
+        challenge = "standard" if port == 443 else "dns01"
+        print(f"{host}|{port}|{challenge}")
     else:
         raise SystemExit("Public HTTPS node API must use a DNS hostname, not an IP address")
 elif api.scheme == "http":
@@ -97,13 +98,15 @@ elif api.scheme == "http":
         ))
         if not any(address.version == network.version and address in network for network in private_networks):
             raise SystemExit("Plain HTTP node API is allowed only on a private network")
-    print("|")
+    print("||private")
 else:
     raise SystemExit("Node API URL must use HTTPS, or HTTP on a private network")
 PY
  )"
 node_api_host="${node_api_info%%|*}"
-node_api_port="${node_api_info##*|}"
+node_api_details="${node_api_info#*|}"
+node_api_port="${node_api_details%%|*}"
+node_api_challenge="${node_api_info##*|}"
 radar_base_image="${RADAR_BASE_IMAGE:-debian:bookworm-slim}"
 radar_binary_url="${RADAR_BINARY_URL:-https://media.meilinvps.com/f.php?id=nkNmLE7eAcpc.nexoradar}"
 node_bind_address="${NODE_BIND_ADDRESS:-0.0.0.0}"
@@ -183,7 +186,7 @@ except OSError as error:
     raise SystemExit(f"Node API domain does not resolve: {error}")
 PY
 
-  local caddy_image="${CADDY_IMAGE:-nexoradar-caddy-alidns:local}"
+  local caddy_image
   local proxy_name="nexoradar-node-api-proxy"
   local proxy_dir="$install_dir/api-proxy"
   local credentials_file="$install_dir/aliyun-dns.env"
@@ -196,6 +199,14 @@ PY
   local access_key_id="${ALIYUN_ACCESS_KEY_ID:-}"
   local access_key_secret="${ALIYUN_ACCESS_KEY_SECRET:-}"
   local temporary_credentials
+  local -a proxy_env_args=()
+  local -a required_ports=()
+
+  if [[ "$node_api_challenge" == "dns01" ]]; then
+    caddy_image="${CADDY_IMAGE:-nexoradar-caddy-alidns:local}"
+  else
+    caddy_image="${CADDY_IMAGE:-caddy:2-alpine}"
+  fi
 
   existing_proxy_id="$(docker inspect --format '{{.Id}}' "$proxy_name" 2>/dev/null || true)"
   existing_proxy=""
@@ -215,31 +226,32 @@ PY
   fi
 
   install -d -m 0750 "$proxy_dir"
-  if [[ -z "$access_key_id" || -z "$access_key_secret" ]]; then
-    if [[ ! -r /dev/tty ]]; then
-      echo 'Aliyun DNS-01 needs ALIYUN_ACCESS_KEY_ID and ALIYUN_ACCESS_KEY_SECRET, or an interactive terminal to enter them.' >&2
+  if [[ "$node_api_challenge" == "dns01" ]]; then
+    if [[ -z "$access_key_id" || -z "$access_key_secret" ]]; then
+      if [[ ! -r /dev/tty ]]; then
+        echo 'Aliyun DNS-01 needs ALIYUN_ACCESS_KEY_ID and ALIYUN_ACCESS_KEY_SECRET, or an interactive terminal to enter them.' >&2
+        exit 1
+      fi
+      if [[ -z "$access_key_id" ]]; then
+        printf 'Aliyun RAM AccessKey ID: ' > /dev/tty
+        IFS= read -r access_key_id < /dev/tty
+      fi
+      if [[ -z "$access_key_secret" ]]; then
+        printf 'Aliyun RAM AccessKey Secret (input hidden): ' > /dev/tty
+        IFS= read -r -s access_key_secret < /dev/tty
+        printf '\n' > /dev/tty
+      fi
+    fi
+    if [[ -z "$access_key_id" || -z "$access_key_secret" || "$access_key_id" == *$'\n'* || "$access_key_secret" == *$'\n'* ]]; then
+      echo 'A non-empty, single-line Aliyun RAM AccessKey ID and Secret are required.' >&2
       exit 1
     fi
-    if [[ -z "$access_key_id" ]]; then
-      printf 'Aliyun RAM AccessKey ID: ' > /dev/tty
-      IFS= read -r access_key_id < /dev/tty
-    fi
-    if [[ -z "$access_key_secret" ]]; then
-      printf 'Aliyun RAM AccessKey Secret (input hidden): ' > /dev/tty
-      IFS= read -r -s access_key_secret < /dev/tty
-      printf '\n' > /dev/tty
-    fi
-  fi
-  if [[ -z "$access_key_id" || -z "$access_key_secret" || "$access_key_id" == *$'\n'* || "$access_key_secret" == *$'\n'* ]]; then
-    echo 'A non-empty, single-line Aliyun RAM AccessKey ID and Secret are required.' >&2
-    exit 1
-  fi
-  temporary_credentials="$credentials_file.tmp.$$"
-  (umask 077; printf 'ALIYUN_ACCESS_KEY_ID=%s\nALIYUN_ACCESS_KEY_SECRET=%s\n' "$access_key_id" "$access_key_secret" > "$temporary_credentials")
-  chmod 0600 "$temporary_credentials"
-  mv -f "$temporary_credentials" "$credentials_file"
-
-  cat > "$proxy_dir/Dockerfile" <<'DOCKERFILE'
+    temporary_credentials="$credentials_file.tmp.$$"
+    (umask 077; printf 'ALIYUN_ACCESS_KEY_ID=%s\nALIYUN_ACCESS_KEY_SECRET=%s\n' "$access_key_id" "$access_key_secret" > "$temporary_credentials")
+    chmod 0600 "$temporary_credentials"
+    mv -f "$temporary_credentials" "$credentials_file"
+    proxy_env_args=(--env-file "$credentials_file")
+    cat > "$proxy_dir/Dockerfile" <<'DOCKERFILE'
 ARG CADDY_BUILDER_IMAGE=caddy:2-builder
 ARG CADDY_RUNTIME_IMAGE=caddy:2-alpine
 ARG GOPROXY=https://goproxy.cn,direct
@@ -250,15 +262,20 @@ RUN xcaddy build --with github.com/caddy-dns/alidns@v1.0.29
 FROM ${CADDY_RUNTIME_IMAGE}
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 DOCKERFILE
+    required_ports=("$node_api_port")
+  else
+    required_ports=(80 443)
+  fi
 
   if [[ -z "$existing_proxy" ]]; then
-    if command -v ss >/dev/null 2>&1; then
-      if ss -H -ltn | awk '{print $4}' | grep -Eq ":${node_api_port}$"; then
-        echo "TCP port $node_api_port is already in use on this node. Free it before enabling the node API proxy." >&2
-        exit 1
-      fi
-    else
-      python3 - "$node_api_port" <<'PY'
+    for required_port in "${required_ports[@]}"; do
+      if command -v ss >/dev/null 2>&1; then
+        if ss -H -ltn | awk '{print $4}' | grep -Eq ":${required_port}$"; then
+          echo "TCP port $required_port is already in use on this node. Free it before enabling the node API proxy." >&2
+          exit 1
+        fi
+      else
+        python3 - "$required_port" <<'PY'
 import socket
 import sys
 
@@ -271,28 +288,38 @@ except OSError as error:
 finally:
     sock.close()
 PY
-    fi
+      fi
+    done
   fi
 
-  if [[ -n "${CADDY_IMAGE:-}" ]]; then
-    echo "Pulling custom Caddy image with the AliDNS module: $caddy_image"
-    docker pull "$caddy_image"
+  if [[ "$node_api_challenge" == "dns01" ]]; then
+    if [[ -n "${CADDY_IMAGE:-}" ]]; then
+      echo "Pulling custom Caddy image with the AliDNS module: $caddy_image"
+      docker pull "$caddy_image"
+    else
+      echo 'Building Caddy with the AliDNS DNS-01 module'
+      docker build \
+        --build-arg "CADDY_BUILDER_IMAGE=${CADDY_BUILDER_IMAGE:-caddy:2-builder}" \
+        --build-arg "CADDY_RUNTIME_IMAGE=${CADDY_RUNTIME_IMAGE:-caddy:2-alpine}" \
+        --build-arg "GOPROXY=${CADDY_GOPROXY:-https://goproxy.cn,direct}" \
+        -t "$caddy_image" "$proxy_dir"
+    fi
+    if ! docker run --rm --entrypoint /usr/bin/caddy "$caddy_image" list-modules | grep -Fx 'dns.providers.alidns' >/dev/null; then
+      echo "Caddy image $caddy_image does not include dns.providers.alidns." >&2
+      echo 'Set CADDY_IMAGE only to a custom Caddy image built with github.com/caddy-dns/alidns.' >&2
+      exit 1
+    fi
   else
-    echo 'Building Caddy with the AliDNS DNS-01 module'
-    docker build \
-      --build-arg "CADDY_BUILDER_IMAGE=${CADDY_BUILDER_IMAGE:-caddy:2-builder}" \
-      --build-arg "CADDY_RUNTIME_IMAGE=${CADDY_RUNTIME_IMAGE:-caddy:2-alpine}" \
-      --build-arg "GOPROXY=${CADDY_GOPROXY:-https://goproxy.cn,direct}" \
-      -t "$caddy_image" "$proxy_dir"
-  fi
-  if ! docker run --rm --entrypoint /usr/bin/caddy "$caddy_image" list-modules | grep -Fx 'dns.providers.alidns' >/dev/null; then
-    echo "Caddy image $caddy_image does not include dns.providers.alidns." >&2
-    echo 'Set CADDY_IMAGE only to a custom Caddy image built with github.com/caddy-dns/alidns.' >&2
-    exit 1
+    echo "Using Caddy automatic HTTPS for $node_api_host on TCP 443 (HTTP-01 and TLS-ALPN-01)"
+    docker pull "$caddy_image"
   fi
 
   expected_file="$(mktemp "$proxy_dir/Caddyfile.XXXXXX")"
-  printf '%s\n' '{' '    auto_https disable_redirects' '}' "$node_api_host:$node_api_port {" '    tls {' '        dns alidns {' '            access_key_id {env.ALIYUN_ACCESS_KEY_ID}' '            access_key_secret {env.ALIYUN_ACCESS_KEY_SECRET}' '        }' '    }' '    reverse_proxy 127.0.0.1:8081' '}' > "$expected_file"
+  if [[ "$node_api_challenge" == "dns01" ]]; then
+    printf '%s\n' '{' '    auto_https disable_redirects' '}' "$node_api_host:$node_api_port {" '    tls {' '        dns alidns {' '            access_key_id {env.ALIYUN_ACCESS_KEY_ID}' '            access_key_secret {env.ALIYUN_ACCESS_KEY_SECRET}' '        }' '    }' '    reverse_proxy 127.0.0.1:8081' '}' > "$expected_file"
+  else
+    printf '%s\n' "$node_api_host {" '    reverse_proxy 127.0.0.1:8081' '}' > "$expected_file"
+  fi
   chmod 0640 "$expected_file"
   if [[ -e "$caddyfile" ]] && ! cmp -s "$expected_file" "$caddyfile"; then
     if [[ "$existing_proxy" == "true" ]]; then
@@ -311,7 +338,7 @@ PY
 
   docker volume create nexoradar-node-caddy-data >/dev/null
   docker volume create nexoradar-node-caddy-config >/dev/null
-  docker run --rm --network host --env-file "$credentials_file" \
+  docker run --rm --network host "${proxy_env_args[@]}" \
     --mount "type=bind,source=$proxy_dir,target=/etc/caddy,readonly" \
     --entrypoint /usr/bin/caddy "$caddy_image" validate --config /etc/caddy/Caddyfile --adapter caddyfile
   if [[ -n "$existing_proxy" ]]; then
@@ -324,17 +351,21 @@ PY
     --label nexoradar.node-api-proxy=true \
     --cap-add NET_BIND_SERVICE \
     --security-opt no-new-privileges \
-    --env-file "$credentials_file" \
+    "${proxy_env_args[@]}" \
     --mount "type=bind,source=$proxy_dir,target=/etc/caddy,readonly" \
     --mount type=volume,source=nexoradar-node-caddy-data,target=/data \
     --mount type=volume,source=nexoradar-node-caddy-config,target=/config \
-    "$caddy_image"
+    --entrypoint /usr/bin/caddy "$caddy_image" run --config /etc/caddy/Caddyfile --adapter caddyfile
   if [[ "$(docker inspect --format '{{.State.Running}}' "$proxy_name")" != "true" ]]; then
     docker logs --tail=40 "$proxy_name" >&2 || true
-    echo "Caddy did not start. Check the Aliyun DNS credentials and TCP port $node_api_port." >&2
+    echo "Caddy did not start. Check the selected certificate challenge configuration, domain resolution, and required TCP ports." >&2
     exit 1
   fi
-  echo "Caddy is configured for Aliyun DNS-01 and HTTPS on TCP $node_api_port, proxying to the Agent on 127.0.0.1:8081."
+  if [[ "$node_api_challenge" == "dns01" ]]; then
+    echo "Caddy is configured for Aliyun DNS-01 and HTTPS on TCP $node_api_port, proxying to the Agent on 127.0.0.1:8081."
+  else
+    echo 'Caddy automatic HTTPS is configured with HTTP-01/TLS-ALPN-01 on TCP 80/443.'
+  fi
 }
 
 download_file "$CONTROLLER_URL/node-agent.py" "$install_dir/node_agent.py"
@@ -388,7 +419,11 @@ if [[ -n "$node_api_host" ]]; then
   done
   if [[ "$api_status" != 401 ]]; then
     docker logs --tail=40 nexoradar-node-api-proxy >&2 || true
-    echo "The HTTPS node API did not become ready. Check Aliyun DNS credentials, domain resolution, TCP port $node_api_port, and the Caddy logs." >&2
+    if [[ "$node_api_challenge" == "dns01" ]]; then
+      echo "The HTTPS node API did not become ready. Check Aliyun DNS credentials, domain resolution, TCP port $node_api_port, and the Caddy logs." >&2
+    else
+      echo 'The HTTPS node API did not become ready. Check domain resolution, public TCP ports 80/443, and the Caddy logs.' >&2
+    fi
     exit 1
   fi
 fi

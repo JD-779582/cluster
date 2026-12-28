@@ -684,7 +684,7 @@ def admin_page(nodes, node_counts, licenses, license_counts, is_healthy, csrf_to
           <label>端口终点{enrollment_input('port_max', 'type="number" min="9000" max="25000"', '25000')}</label>
           <label>客户端 IP/CIDR{enrollment_input('client_cidrs', 'placeholder="可选，多个网段用逗号分隔"')}</label>
         </div>
-        <div class="form-actions"><button>生成接入命令</button><p class="helper">私网填写 HTTP 地址。公网 HTTPS 域名支持自定义端口；安装时会配置阿里云 DNS-01 并提示输入 RAM AccessKey。请将域名解析到节点，并开放填写的 API 端口。面板服务器兼作节点时可用 Docker 网关地址。</p></div>
+        <div class="form-actions"><button>生成接入命令</button><p class="helper">私网填写 HTTP 地址。公网 HTTPS API 默认端口 443 使用 Caddy 自动证书验证（HTTP-01 / TLS-ALPN-01）；自定义非 443 端口（例如 8443）使用阿里云 DNS-01，安装会提示输入 RAM AccessKey，节点只需开放填写的 API 端口。请将域名解析到节点。面板服务器兼作节点时可用 Docker 网关地址。</p></div>
       </form>"""
 
     cards_content = f"""
